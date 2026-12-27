@@ -1,5 +1,6 @@
 import type { ActivityRecord, StravaConnectionConfig } from '../../types/cycling';
 import { exportActivityToFit } from '../export/fit';
+import { inspectActivityGps } from '../export/gpsEnricher';
 
 export interface StravaTokenResponse {
   access_token: string;
@@ -259,12 +260,16 @@ export async function uploadActivityRecordToStrava(
   const { config, refreshed } = await ensureFreshStravaConfig(rawConfig);
 
   onStage?.('Menyiapkan file biner .FIT...');
+  const gpsStatus = inspectActivityGps(activity);
   const fitBytes = exportActivityToFit(activity);
   const slug = activity.title.toLowerCase().replace(/[^a-z0-9]+/g, '_').slice(0, 48) || 'trainingbike_ride';
   const filename = `${slug}_${activity.startedAt}.fit`;
   const description = buildStravaUploadDescription(activity);
   const activityType: 'virtualride' | 'ride' = config.uploadAsVirtualRide ? 'virtualride' : 'ride';
   const externalId = `trainingbike_${activity.id}`;
+  // CRITICAL: Strava suppresses the GPS map whenever trainer=1 is passed!
+  // Only set trainer=true when the activity genuinely has no GPS route coordinates.
+  const isStationaryTrainer = !gpsStatus.hasGps;
 
   onStage?.('Mengunggah ke Strava...');
   let uploadResp: StravaUploadStatusResponse;
@@ -278,7 +283,7 @@ export async function uploadActivityRecordToStrava(
       description,
       externalId,
       activityType,
-      trainer: true,
+      trainer: isStationaryTrainer,
     });
   } else {
     const form = new FormData();
@@ -288,7 +293,7 @@ export async function uploadActivityRecordToStrava(
     form.append('name', activity.title);
     form.append('description', description);
     form.append('external_id', externalId);
-    form.append('trainer', '1');
+    form.append('trainer', isStationaryTrainer ? '1' : '0');
     form.append('activity_type', activityType);
 
     const res = await fetch(`${getWebProxyBase()}/api/v3/uploads`, {

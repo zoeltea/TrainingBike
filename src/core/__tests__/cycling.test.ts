@@ -25,7 +25,13 @@ import { parseZwoToWorkout, workoutToZwo } from '../workout/zwo';
 import { PRESET_WORKOUTS } from '../workout/presets';
 import { PRESET_ROUTES } from '../routes/presets';
 import { exportActivityToTcx } from '../export/tcx';
-import { computeFitCrc, exportActivityToFit } from '../export/fit';
+import { exportActivityToGpx } from '../export/gpx';
+import { computeFitCrc, exportActivityToFit, fitSemicirclesToDegrees } from '../export/fit';
+import {
+  enrichActivityWithRouteGps,
+  findBestGpsRouteForActivity,
+  inspectActivityGps,
+} from '../export/gpsEnricher';
 import { SensorManager } from '../ble/sensorManager';
 import { getGradientTheme, interpolateGradientHex } from '../world3d/gradientTheme';
 import * as THREE from 'three';
@@ -48,6 +54,7 @@ import {
   getOutgoingJunctionChoices,
   performUTurnOnRoute,
 } from '../routes/openMapGraph';
+import { BANDUNG_OPEN_EDGES, BANDUNG_OPEN_NODES } from '../routes/bandungNetworkData';
 import { exportRoutesToTbMap, parseTbMapFile } from '../routes/offlineMapPack';
 import {
   PLAN_FOCUS_LIST,
@@ -500,6 +507,47 @@ describe('3D World Kinematics, Gradient Colors, Free Ride Open Map & Offline Map
     expect(imported[0].name).toBe(route.name);
   });
 
+  it('supports expanded Bandung Raya Opsi B offline network (60 nodes, 5 regions, Utara-Selatan & Barat-Timur) and 6 real-GPS Bandung preset routes', () => {
+    expect(BANDUNG_OPEN_NODES.length).toBe(60);
+    expect(BANDUNG_OPEN_EDGES.length).toBeGreaterThanOrEqual(100);
+
+    const regions = new Set(BANDUNG_OPEN_NODES.map((n) => n.region));
+    expect(regions.has('utara')).toBe(true);
+    expect(regions.has('pusat')).toBe(true);
+    expect(regions.has('timur')).toBe(true);
+    expect(regions.has('selatan')).toBe(true);
+    expect(regions.has('barat')).toBe(true);
+
+    // Cross-city routing Utara -> Selatan (Tangkuban Perahu -> Ciwidey)
+    const northToSouth = createOfflineFreeRideRoute('tangkuban_perahu', 'ciwidey');
+    expect(northToSouth.route.totalDistanceM).toBeGreaterThan(45000);
+    expect(northToSouth.meta.currentEndNodeId).toBe('ciwidey');
+    expect(northToSouth.route.points.every((p) => p.lat !== undefined && p.lon !== undefined)).toBe(true);
+
+    // Cross-city routing Barat -> Timur (KBP Padalarang -> Jatinangor)
+    const westToEast = createOfflineFreeRideRoute('kbp', 'jatinangor');
+    expect(westToEast.route.totalDistanceM).toBeGreaterThan(35000);
+    expect(westToEast.meta.currentEndNodeId).toBe('jatinangor');
+
+    // All 6 real-GPS Bandung Raya preset routes exist with real distance & elevation gain
+    const expectedPresetIds = [
+      'preset-rshs-lembang',
+      'preset-bandung-tangkuban',
+      'preset-bandung-cartil',
+      'preset-bandung-ciwidey',
+      'preset-bandung-kbp-gasibu',
+      'preset-bandung-jatinangor',
+    ];
+    for (const id of expectedPresetIds) {
+      const r = PRESET_ROUTES.find((item) => item.id === id);
+      expect(r, `Missing preset route ${id}`).toBeDefined();
+      expect(r!.totalDistanceM).toBeGreaterThan(8000);
+      expect(r!.elevationGainM).toBeGreaterThan(50);
+      expect(r!.points.length).toBeGreaterThan(20);
+      expect(r!.points[0].lat).toBeDefined();
+    }
+  });
+
   it('simulates AI bot peloton & pacers with grade physics, oncoming traffic, lateral passing, and nearby leaderboard', () => {
     expect(getBotCountForDensity('off', 'high')).toBe(0);
     expect(getBotCountForDensity('light', 'high')).toBe(4);
@@ -760,5 +808,120 @@ describe('Strava OAuth2 & GPS .FIT Upload Helpers', () => {
     expect(extractIntervalsActivityId({ activities: [{ id: 'i998877' }] })).toBe('i998877');
     expect(buildIntervalsActivityUrl('i12345678')).toBe('https://intervals.icu/activities/i12345678');
     expect(formatIntervalsAthleteName({ id: 'i42', name: 'Zul Yatman' })).toBe('Zul Yatman');
+  });
+
+  it('encodes complete Strava-ready FIT v2.0 GPS metadata (DeviceInfo, Record lat/lon/grade/enhanced, Lap/Session bounds nec/swc, sub_sport=58) and projects GPS onto older non-GPS rides', () => {
+    // Simulate an older 13 km RSHS -> Lembang ride recorded without lat/lon coordinates
+    const legacyPoints = Array.from({ length: 60 }, (_, i) => ({
+      timestamp: 1798380601000 + i * 1000,
+      elapsedSec: i + 1,
+      powerW: 210 + (i % 20),
+      cadenceRpm: 86,
+      heartRateBpm: 155,
+      speedKmh: 28,
+      distanceM: Math.round((i + 1) * 200), // 200m .. 12,000m along RSHS->Lembang
+      elevationM: 760 + i * 7,
+      gradePct: 4.5,
+    }));
+    const legacySummary = summarizeActivity(legacyPoints, 220, 188);
+    const legacyAct: ActivityRecord = {
+      id: 'act-legacy-rshs',
+      title: 'SIM: RS Hasan Sadikin → Lembang (Bandung)',
+      mode: 'sim',
+      startedAt: 1798380601000,
+      endedAt: 1798380661000,
+      ftpAtRide: 220,
+      summary: legacySummary,
+      points: legacyPoints,
+    };
+
+    expect(inspectActivityGps(legacyAct).hasGps).toBe(false);
+    const matched = findBestGpsRouteForActivity(legacyAct, PRESET_ROUTES);
+    expect(matched?.id).toBe('preset-rshs-lembang');
+
+    const enriched = enrichActivityWithRouteGps(legacyAct, matched!);
+    const gpsInfo = inspectActivityGps(enriched);
+    expect(gpsInfo.hasGps).toBe(true);
+    expect(gpsInfo.hasMovement).toBe(true);
+    expect(gpsInfo.gpsPointCount).toBe(60);
+
+    // Export GPX 1.1 with GPS + Power + HR + Cadence
+    const gpx = exportActivityToGpx(enriched);
+    expect(gpx).toContain('<type>VirtualRide</type>');
+    expect(gpx).toContain('<trkpt lat="-6.89');
+    expect(gpx).toContain('<power>210</power>');
+
+    // Decode exported FIT binary message-by-message to verify Strava map fields
+    const fit = exportActivityToFit(enriched);
+    expect(fit[0]).toBe(14);
+    expect(fit[12] | (fit[13] << 8)).toBe(computeFitCrc(fit, 0, 12));
+    expect(fit[fit.length - 2] | (fit[fit.length - 1] << 8)).toBe(computeFitCrc(fit, 0, fit.length - 2));
+
+    const view = new DataView(fit.buffer, fit.byteOffset, fit.byteLength);
+    const dataSize = view.getUint32(4, true);
+    let off = 14;
+    const end = 14 + dataSize;
+    const defs = new Map<number, { gmsg: number; fields: Array<[number, number, number]> }>();
+    const decoded: Array<{ gmsg: number; vals: Record<number, number> }> = [];
+
+    while (off < end) {
+      const rh = fit[off++];
+      const local = rh & 0x0f;
+      if (rh & 0x40) {
+        off += 2; // reserved + arch
+        const gmsg = view.getUint16(off, true);
+        off += 2;
+        const nf = fit[off++];
+        const fields: Array<[number, number, number]> = [];
+        for (let f = 0; f < nf; f++) {
+          fields.push([fit[off], fit[off + 1], fit[off + 2]]);
+          off += 3;
+        }
+        defs.set(local, { gmsg, fields });
+      } else {
+        const def = defs.get(local)!;
+        const vals: Record<number, number> = {};
+        for (const [fnum, fsz, fbt] of def.fields) {
+          if (fsz === 1) vals[fnum] = view.getUint8(off);
+          else if (fsz === 2) vals[fnum] = fbt === 0x83 ? view.getInt16(off, true) : view.getUint16(off, true);
+          else if (fsz === 4) vals[fnum] = fbt === 0x85 ? view.getInt32(off, true) : view.getUint32(off, true);
+          off += fsz;
+        }
+        decoded.push({ gmsg: def.gmsg, vals });
+      }
+    }
+
+    const fileId = decoded.find((m) => m.gmsg === 0)!;
+    expect(fileId.vals[0]).toBe(4); // activity
+    expect(fileId.vals[3]).toBeGreaterThan(0); // serial_number
+
+    const devInfo = decoded.find((m) => m.gmsg === 23)!;
+    expect(devInfo).toBeDefined();
+    expect(devInfo.vals[0]).toBe(0); // creator device_index
+    expect(devInfo.vals[25]).toBe(5); // source_type = local
+
+    const records = decoded.filter((m) => m.gmsg === 20);
+    expect(records.length).toBe(60);
+    const firstLat = fitSemicirclesToDegrees(records[0].vals[0]);
+    const firstLon = fitSemicirclesToDegrees(records[0].vals[1]);
+    expect(firstLat).toBeCloseTo(-6.897, 2);
+    expect(firstLon).toBeCloseTo(107.599, 2);
+    expect(records[0].vals[9]).toBe(450); // grade 4.5% * 100
+    expect(records[0].vals[78]).toBeGreaterThan(6000); // enhanced_altitude
+
+    const lap = decoded.find((m) => m.gmsg === 19)!;
+    expect(lap.vals[25]).toBe(2); // sport = cycling
+    expect(lap.vals[39]).toBe(58); // sub_sport = virtual_activity
+    expect(fitSemicirclesToDegrees(lap.vals[3])).toBeCloseTo(firstLat, 4);
+    expect(fitSemicirclesToDegrees(lap.vals[5])).toBeLessThan(-6.81);
+
+    const session = decoded.find((m) => m.gmsg === 18)!;
+    expect(session.vals[5]).toBe(2); // cycling
+    expect(session.vals[6]).toBe(58); // virtual_activity (Strava Virtual Ride with map)
+    expect(session.vals[29]).toBeGreaterThan(session.vals[31]); // nec_lat > swc_lat
+    expect(session.vals[30]).toBeGreaterThan(session.vals[32]); // nec_long > swc_long
+
+    const actMsg = decoded.find((m) => m.gmsg === 34)!;
+    expect(actMsg.vals[5]).toBeGreaterThan(0); // local_timestamp
   });
 });

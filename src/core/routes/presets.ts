@@ -1,6 +1,50 @@
 import type { Route, RoutePoint } from '../../types/cycling';
 import { buildRouteMetrics } from '../physics';
 import { RSHS_LEMBANG_LANDMARKS, RSHS_LEMBANG_POINTS } from './rshsLembangData';
+import { createOfflineFreeRideRoute } from './openMapGraph';
+
+function buildBandungPresetRoute(params: {
+  id: string;
+  name: string;
+  description: string;
+  waypoints: string[];
+  createdAt: number;
+}): Route {
+  const { id, name, description, waypoints, createdAt } = params;
+  const allPoints: RoutePoint[] = [];
+  const allLandmarks: NonNullable<Route['landmarks']> = [];
+  let offsetM = 0;
+
+  for (let i = 0; i < waypoints.length - 1; i++) {
+    const leg = createOfflineFreeRideRoute(waypoints[i], waypoints[i + 1]).route;
+    for (let j = 0; j < leg.points.length; j++) {
+      if (allPoints.length > 0 && j === 0) continue;
+      allPoints.push({
+        ...leg.points[j],
+        distanceM: Math.round(offsetM + leg.points[j].distanceM),
+      });
+    }
+    for (const lm of leg.landmarks ?? []) {
+      if (allLandmarks.length > 0 && lm.distanceM === 0) continue;
+      allLandmarks.push({
+        ...lm,
+        distanceM: Math.round(offsetM + lm.distanceM),
+      });
+    }
+    offsetM += leg.totalDistanceM;
+  }
+
+  return buildRouteMetrics({
+    id,
+    name,
+    description,
+    isPreset: true,
+    loopable: false,
+    points: allPoints,
+    landmarks: allLandmarks,
+    createdAt,
+  });
+}
 
 /**
  * Helper to procedurally generate smooth, realistic route elevation points from grade segments.
@@ -51,6 +95,51 @@ export const PRESET_ROUTES: Route[] = [
     points: RSHS_LEMBANG_POINTS,
     landmarks: RSHS_LEMBANG_LANDMARKS,
     createdAt: 1734999999000,
+  }),
+
+  buildBandungPresetRoute({
+    id: 'preset-bandung-tangkuban',
+    name: 'Bandung Utara HC: RSHS → Lembang → Tangkuban Perahu',
+    description:
+      'Tanjakan gunung penuh kategori HC Bandung Utara: mulai dari RSHS Pasteur → Setiabudi → Lembang → Cikole → Kawah Ratu Tangkuban Perahu (GPS OSRM + elevasi SRTM 30m 100% offline).',
+    waypoints: ['rshs', 'lembang', 'cikole', 'tangkuban_perahu'],
+    createdAt: 1734999999100,
+  }),
+
+  buildBandungPresetRoute({
+    id: 'preset-bandung-cartil',
+    name: 'Bandung Timur Climb: Gedung Sate → Caringin Tilu (Cartil)',
+    description:
+      'Rute tanjakan favorit goweser Bandung Timur: Gedung Sate → Cikutra → Cicaheum → Padasuka → Cimenyan → Puncak Caringin Tilu (Cartil).',
+    waypoints: ['gasibu', 'cicaheum', 'cimenyan', 'cartil'],
+    createdAt: 1734999999200,
+  }),
+
+  buildBandungPresetRoute({
+    id: 'preset-bandung-ciwidey',
+    name: 'Bandung Selatan: Alun-Alun → Soreang → Ciwidey',
+    description:
+      'Rute jarak jauh Bandung Selatan menuju dataran tinggi Ciwidey melewati Kopo, Katapang, Alun-Alun Soreang, hingga Alun-Alun Ciwidey.',
+    waypoints: ['alun_alun', 'kopo', 'soreang', 'ciwidey'],
+    createdAt: 1734999999300,
+  }),
+
+  buildBandungPresetRoute({
+    id: 'preset-bandung-kbp-gasibu',
+    name: 'Bandung Barat → Pusat: KBP → Cimahi → Pasteur → Gedung Sate',
+    description:
+      'Rute cepat Barat ke Pusat Kota dari Kota Baru Parahyangan (KBP) → Batujajar → Cimahi → Pasteur → RS Hasan Sadikin → Gedung Sate.',
+    waypoints: ['kbp', 'cimahi', 'gerbang_pasteur', 'rshs', 'gasibu'],
+    createdAt: 1734999999400,
+  }),
+
+  buildBandungPresetRoute({
+    id: 'preset-bandung-jatinangor',
+    name: 'Bandung Timur Tempo: Gedung Sate → Ujungberung → Jatinangor',
+    description:
+      'Lintasan tempo & rolling Bandung Timur melewati Cicaheum, Arcamanik, Alun-Alun Ujungberung, Bundaran Cibiru, Cileunyi hingga Jatinangor (UNPAD/ITB).',
+    waypoints: ['gasibu', 'cicaheum', 'ujungberung', 'cibiru', 'jatinangor'],
+    createdAt: 1734999999500,
   }),
 
   buildRouteMetrics({

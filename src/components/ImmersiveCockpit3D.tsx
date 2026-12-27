@@ -309,49 +309,78 @@ export function ImmersiveCockpit3D({
       </div>
 
       {/* Active ERG Workout Strip */}
-      {rideMode === 'erg' && workoutSnap && workoutSnap.currentSegment && (
-        <div className="px-3 py-1.5 rounded-lg bg-[#101215]/92 border border-white/10 text-xs flex flex-wrap items-center justify-center gap-2 pointer-events-auto shadow-xl max-w-full">
-          <span className="font-medium text-[#f4f4f2] truncate max-w-[140px]">
-            {workoutSnap.currentSegment.label}
-          </span>
-          <span className="font-mono font-semibold text-[#f05423] tabular-nums">
-            {formatDuration(workoutSnap.segmentRemainingSec)}
-          </span>
-          <div className="flex items-center gap-0.5 border-l border-white/10 pl-2">
-            <button
-              onClick={() => onAdjustBias(-5)}
-              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
-              title="-5% Intensitas"
-            >
-              <Minus className="w-3 h-3" />
-            </button>
-            <span className="text-[11px] font-mono text-[#f4f4f2] tabular-nums min-w-[34px] text-center">
-              {intensityBiasPct}%
+      {rideMode === 'erg' && workoutSnap && workoutSnap.currentSegment && (() => {
+        const seg = workoutSnap.currentSegment;
+        const tgtPct = Math.round((workoutSnap.targetPowerW / Math.max(50, profile.ftp)) * 100);
+        const cad = seg.cadenceTarget;
+        const cadStyle =
+          cad && cad <= 68
+            ? 'bg-amber-500/20 text-amber-300 border-amber-500/40'
+            : cad && cad >= 100
+              ? 'bg-cyan-500/20 text-cyan-300 border-cyan-500/40'
+              : 'bg-white/10 text-[#c7cbd1] border-white/15';
+        const cadLabel =
+          cad && cad <= 68
+            ? `Big Gear ${cad} RPM`
+            : cad && cad >= 100
+              ? `Fast Pedal ${cad} RPM`
+              : cad
+                ? `${cad} RPM`
+                : null;
+        return (
+          <div className="px-3 py-1.5 rounded-lg bg-[#101215]/92 border border-white/10 text-xs flex flex-wrap items-center justify-center gap-2 pointer-events-auto shadow-xl max-w-full">
+            <span className="font-medium text-[#f4f4f2] truncate max-w-[140px]">
+              {seg.label}
             </span>
-            <button
-              onClick={() => onAdjustBias(5)}
-              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
-              title="+5% Intensitas"
-            >
-              <Plus className="w-3 h-3" />
-            </button>
-            <button
-              onClick={() => onSkipBlock(-1)}
-              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
-              title="Blok Sebelumnya"
-            >
-              <SkipBack className="w-3 h-3" />
-            </button>
-            <button
-              onClick={() => onSkipBlock(1)}
-              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
-              title="Blok Berikutnya"
-            >
-              <SkipForward className="w-3 h-3" />
-            </button>
+            {!workoutSnap.isFreeRide && (
+              <span className="font-mono text-[11px] text-amber-400 font-semibold tabular-nums">
+                {workoutSnap.targetPowerW}W ({tgtPct}%)
+              </span>
+            )}
+            {cadLabel && (
+              <span className={`px-1.5 py-0.5 rounded border font-mono text-[10px] ${cadStyle}`}>
+                {cadLabel}
+              </span>
+            )}
+            <span className="font-mono font-semibold text-[#f05423] tabular-nums">
+              {formatDuration(workoutSnap.segmentRemainingSec)}
+            </span>
+            <div className="flex items-center gap-0.5 border-l border-white/10 pl-2">
+              <button
+                onClick={() => onAdjustBias(-5)}
+                className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+                title="-5% Intensitas"
+              >
+                <Minus className="w-3 h-3" />
+              </button>
+              <span className="text-[11px] font-mono text-[#f4f4f2] tabular-nums min-w-[34px] text-center">
+                {intensityBiasPct}%
+              </span>
+              <button
+                onClick={() => onAdjustBias(5)}
+                className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+                title="+5% Intensitas"
+              >
+                <Plus className="w-3 h-3" />
+              </button>
+              <button
+                onClick={() => onSkipBlock(-1)}
+                className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+                title="Blok Sebelumnya"
+              >
+                <SkipBack className="w-3 h-3" />
+              </button>
+              <button
+                onClick={() => onSkipBlock(1)}
+                className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+                title="Blok Berikutnya"
+              >
+                <SkipForward className="w-3 h-3" />
+              </button>
+            </div>
           </div>
-        </div>
-      )}
+        );
+      })()}
 
       {rideMode === 'erg' && workoutSnap?.currentSegment?.cueText && !compact && (
         <div className="px-3 py-1 rounded bg-[#101215]/90 border border-white/10 text-[11px] text-[#f4f4f2] max-w-full truncate">
@@ -546,7 +575,7 @@ export function ImmersiveCockpit3D({
             <div className="text-[11px] font-mono text-[#f4f4f2] tabular-nums">{wPerKg} W/kg</div>
             {rideMode === 'erg' && workoutSnap && !workoutSnap.isFreeRide && (
               <div className="text-[10px] font-mono text-amber-400 tabular-nums">
-                TGT {workoutSnap.targetPowerW}W
+                TGT {workoutSnap.targetPowerW}W ({Math.round((workoutSnap.targetPowerW / Math.max(50, profile.ftp)) * 100)}%)
               </div>
             )}
           </div>
@@ -555,7 +584,22 @@ export function ImmersiveCockpit3D({
         {/* Secondary Cadence / HR / Speed */}
         <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/[0.08]">
           <div>
-            <div className="text-[9px] font-mono uppercase tracking-[0.1em] text-[#8c919a]">RPM</div>
+            <div className="text-[9px] font-mono uppercase tracking-[0.1em] text-[#8c919a] flex items-center gap-1">
+              <span>RPM</span>
+              {rideMode === 'erg' && workoutSnap?.currentSegment?.cadenceTarget && (
+                <span
+                  className={
+                    workoutSnap.currentSegment.cadenceTarget <= 68
+                      ? 'text-amber-300 font-semibold'
+                      : workoutSnap.currentSegment.cadenceTarget >= 100
+                        ? 'text-cyan-300 font-semibold'
+                        : 'text-[#c7cbd1]'
+                  }
+                >
+                  /{workoutSnap.currentSegment.cadenceTarget}
+                </span>
+              )}
+            </div>
             <div className="font-display text-xl @[1080px]:text-2xl font-bold text-[#f4f4f2] tabular-nums leading-tight">
               {telemetry.cadenceRpm}
             </div>

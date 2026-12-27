@@ -6,6 +6,8 @@ import {
   FileCode2,
   History,
   Loader2,
+  MapPin,
+  Save,
   Trash2,
   Trophy,
   UploadCloud,
@@ -15,7 +17,16 @@ import { formatDuration } from '../core/analytics';
 import { HR_ZONE_SPECS, POWER_ZONE_SPECS } from '../core/zones';
 import { exportActivityToTcx } from '../core/export/tcx';
 import { exportActivityToFit } from '../core/export/fit';
+import { exportActivityToGpx } from '../core/export/gpx';
+import {
+  buildPreviewRouteFromActivity,
+  enrichActivityWithRouteGps,
+  findBestGpsRouteForActivity,
+  inspectActivityGps,
+  routeHasGps,
+} from '../core/export/gpsEnricher';
 import { LiveTelemetryChart } from '../components/LiveTelemetryChart';
+import { RouteMapView } from '../components/RouteMapView';
 import type { ActivityRecord } from '../types/cycling';
 
 function triggerDownload(filename: string, data: BlobPart, mime: string) {
@@ -30,9 +41,12 @@ function triggerDownload(filename: string, data: BlobPart, mime: string) {
 
 export function HistoryPage() {
   const activities = useAppStore((s) => s.activities);
+  const routes = useAppStore((s) => s.routes);
+  const isOnline = useAppStore((s) => s.isOnline);
   const profile = useAppStore((s) => s.profile);
   const lastSavedActivityId = useAppStore((s) => s.lastSavedActivityId);
   const deleteActivity = useAppStore((s) => s.deleteActivity);
+  const attachRouteGpsToActivity = useAppStore((s) => s.attachRouteGpsToActivity);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const uploadActivityToIntervals = useAppStore((s) => s.uploadActivityToIntervals);
   const intervalsUploadingActivityId = useAppStore((s) => s.intervalsUploadingActivityId);
@@ -45,8 +59,37 @@ export function HistoryPage() {
   const stravaConnected = Boolean(profile.strava?.accessToken && profile.strava?.refreshToken);
 
   const [selectedId, setSelectedId] = useState<string | null>(lastSavedActivityId);
+  const [overrideRouteByAct, setOverrideRouteByAct] = useState<Record<string, string>>({});
+  const [showMapPreview, setShowMapPreview] = useState<boolean>(true);
   const active: ActivityRecord | undefined =
     activities.find((a) => a.id === selectedId) ?? activities[0];
+
+  const gpsRoutes = useMemo(() => routes.filter(routeHasGps), [routes]);
+
+  const activeGpsInfo = useMemo(() => {
+    if (!active) return null;
+    const rawStatus = inspectActivityGps(active);
+    const chosenRouteId = overrideRouteByAct[active.id];
+    const matchedRoute =
+      (chosenRouteId ? gpsRoutes.find((r) => r.id === chosenRouteId) : undefined) ??
+      findBestGpsRouteForActivity(active, routes);
+
+    // If user explicitly picked a non-empty override route OR activity has no moving GPS, project GPS onto route!
+    const needsProjection = Boolean(chosenRouteId) || !rawStatus.hasMovement;
+    const exportActivity =
+      needsProjection && matchedRoute ? enrichActivityWithRouteGps(active, matchedRoute) : active;
+    const exportStatus = inspectActivityGps(exportActivity);
+    const previewRoute = buildPreviewRouteFromActivity(exportActivity);
+
+    return {
+      rawStatus,
+      exportStatus,
+      exportActivity,
+      matchedRoute,
+      projected: needsProjection && Boolean(matchedRoute),
+      previewRoute,
+    };
+  }, [active, gpsRoutes, overrideRouteByAct, routes]);
 
   const allTimeRecords = useMemo(() => {
     let maxPowerW = 0;
@@ -76,16 +119,25 @@ export function HistoryPage() {
   }, [activities]);
 
   const handleExportTcx = (act: ActivityRecord) => {
-    const tcx = exportActivityToTcx(act);
-    const slug = act.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
-    triggerDownload(`${slug}_${act.startedAt}.tcx`, tcx, 'application/vnd.garmin.tcx+xml');
+    const resolved = activeGpsInfo && active?.id === act.id ? activeGpsInfo.exportActivity : act;
+    const tcx = exportActivityToTcx(resolved);
+    const slug = resolved.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    triggerDownload(`${slug}_${resolved.startedAt}.tcx`, tcx, 'application/vnd.garmin.tcx+xml');
+  };
+
+  const handleExportGpx = (act: ActivityRecord) => {
+    const resolved = activeGpsInfo && active?.id === act.id ? activeGpsInfo.exportActivity : act;
+    const gpx = exportActivityToGpx(resolved);
+    const slug = resolved.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    triggerDownload(`${slug}_${resolved.startedAt}.gpx`, gpx, 'application/gpx+xml');
   };
 
   const handleExportFit = (act: ActivityRecord) => {
-    const fitBytes = exportActivityToFit(act);
-    const slug = act.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
+    const resolved = activeGpsInfo && active?.id === act.id ? activeGpsInfo.exportActivity : act;
+    const fitBytes = exportActivityToFit(resolved);
+    const slug = resolved.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
     const copy = new Uint8Array(fitBytes);
-    triggerDownload(`${slug}_${act.startedAt}.fit`, copy.buffer, 'application/octet-stream');
+    triggerDownload(`${slug}_${resolved.startedAt}.fit`, copy.buffer, 'application/octet-stream');
   };
 
   const handleQuickStravaFreeUpload = (act: ActivityRecord) => {
@@ -314,8 +366,16 @@ export function HistoryPage() {
                   <button
                     onClick={() => handleExportFit(active)}
                     className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    title="Unduh file Garmin .FIT v2.0 lengkap dengan peta GPS Virtual Ride, Power, HR & Cadence"
                   >
                     <Download className="w-3.5 h-3.5 text-[#f05423]" /> .FIT
+                  </button>
+                  <button
+                    onClick={() => handleExportGpx(active)}
+                    className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    title="Unduh file .GPX 1.1 dengan koordinat GPS, elevasi, power, HR & cadence"
+                  >
+                    <MapPin className="w-3.5 h-3.5 text-emerald-400" /> .GPX
                   </button>
                   <button
                     onClick={() => handleExportTcx(active)}
@@ -353,6 +413,107 @@ export function HistoryPage() {
                   >
                     Upload Manual ↗
                   </a>
+                </div>
+              )}
+
+              {/* Strava / Intervals.icu GPS Map Status & Route Projection Panel */}
+              {activeGpsInfo && (
+                <div className="p-3.5 rounded-xl bg-[#0c0d0f] border border-white/[0.08] space-y-3">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                    <div className="space-y-0.5">
+                      <div className="flex flex-wrap items-center gap-2 text-xs font-semibold text-[#f4f4f2]">
+                        <MapPin className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                        <span>Peta GPS Strava (Virtual Ride · .FIT / .GPX)</span>
+                        {activeGpsInfo.exportStatus.hasMovement ? (
+                          <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 font-mono text-[10px]">
+                            ✓ GPS Siap ({activeGpsInfo.exportStatus.gpsPointCount} titik)
+                          </span>
+                        ) : (
+                          <span className="px-2 py-0.5 rounded bg-amber-500/15 border border-amber-500/35 text-amber-300 font-mono text-[10px]">
+                            Jarak terlalu pendek ({Math.round(activeGpsInfo.exportStatus.totalDistanceM)}m)
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-[#8c919a]">
+                        {activeGpsInfo.rawStatus.hasMovement && !overrideRouteByAct[active.id] ? (
+                          <>
+                            Koordinat GPS asli terekam langsung selama gowes — file <code>.FIT</code> otomatis menuliskan{' '}
+                            <code>Virtual Ride</code> + koordinat peta agar Strava menampilkan peta rute.
+                          </>
+                        ) : (
+                          <>
+                            Sesi ini belum memiliki koordinat GPS terekam (sesi lama / ERG / rute non-GPS). Saat export{' '}
+                            <code>.FIT</code>/<code>.GPX</code>/upload, jejak GPS otomatis diproyeksikan ke rute terpilih di bawah:
+                          </>
+                        )}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() => setShowMapPreview((v) => !v)}
+                      className="px-2.5 py-1 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[11px] font-mono text-[#c7cbd1] shrink-0 cursor-pointer"
+                    >
+                      {showMapPreview ? 'Sembunyikan Peta' : 'Lihat Peta GPS'}
+                    </button>
+                  </div>
+
+                  {gpsRoutes.length > 0 && (
+                    <div className="flex flex-wrap items-center gap-2 text-xs">
+                      <label className="text-[11px] font-mono text-[#8c919a] shrink-0">Peta Rute Export:</label>
+                      <select
+                        value={
+                          overrideRouteByAct[active.id] ??
+                          (activeGpsInfo.rawStatus.hasMovement ? '' : (activeGpsInfo.matchedRoute?.id ?? ''))
+                        }
+                        onChange={(e) =>
+                          setOverrideRouteByAct((prev) => ({
+                            ...prev,
+                            [active.id]: e.target.value,
+                          }))
+                        }
+                        className="flex-1 min-w-[200px] px-2.5 py-1.5 rounded-lg bg-[#131518] border border-white/10 text-xs text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
+                      >
+                        {activeGpsInfo.rawStatus.hasMovement && (
+                          <option value="">
+                            GPS Asli Rekaman ({activeGpsInfo.rawStatus.gpsPointCount} titik)
+                          </option>
+                        )}
+                        {gpsRoutes.map((r) => (
+                          <option key={r.id} value={r.id}>
+                            {r.name} ({(r.totalDistanceM / 1000).toFixed(1)} km · +{r.elevationGainM}m)
+                          </option>
+                        ))}
+                      </select>
+
+                      {activeGpsInfo.projected && activeGpsInfo.matchedRoute && (
+                        <button
+                          type="button"
+                          onClick={async () => {
+                            await attachRouteGpsToActivity(active.id, activeGpsInfo.matchedRoute!.id);
+                            setOverrideRouteByAct((prev) => {
+                              const next = { ...prev };
+                              delete next[active.id];
+                              return next;
+                            });
+                          }}
+                          className="px-3 py-1.5 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+                          title="Simpan koordinat GPS rute ini permanen ke riwayat IndexedDB"
+                        >
+                          <Save className="w-3.5 h-3.5" /> Simpan Peta ke Riwayat
+                        </button>
+                      )}
+                    </div>
+                  )}
+
+                  {showMapPreview && activeGpsInfo.previewRoute && (
+                    <RouteMapView
+                      route={activeGpsInfo.previewRoute}
+                      currentDistanceM={activeGpsInfo.previewRoute.totalDistanceM}
+                      height={200}
+                      isOnline={isOnline}
+                    />
+                  )}
                 </div>
               )}
 

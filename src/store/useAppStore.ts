@@ -32,6 +32,11 @@ import {
   testIntervalsConnection,
   uploadActivityRecordToIntervals,
 } from '../core/integrations/intervalsClient';
+import {
+  enrichActivityWithRouteGps,
+  findBestGpsRouteForActivity,
+  inspectActivityGps,
+} from '../core/export/gpsEnricher';
 import { sensorManager } from '../core/ble/sensorManager';
 import { computeRollingAverage, summarizeActivity } from '../core/analytics';
 import { getRouteStateAtDistance, stepVirtualSpeedKmh } from '../core/physics';
@@ -155,6 +160,7 @@ interface AppState {
 
   // Activity actions
   deleteActivity: (id: string) => Promise<void>;
+  attachRouteGpsToActivity: (activityId: string, routeId: string) => Promise<ActivityRecord | null>;
 
   // Training Plan actions
   createTrainingPlan: (input: GeneratePlanInput) => Promise<TrainingPlan>;
@@ -457,11 +463,18 @@ export const useAppStore = create<AppState>((set, get) => ({
       return null;
     }
 
-    const act =
+    let act =
       (await db.activities.get(activityId)) ?? state.activities.find((a) => a.id === activityId);
     if (!act) {
       get().showToast('Aktivitas tidak ditemukan.', 'error');
       return null;
+    }
+
+    if (!inspectActivityGps(act).hasGps) {
+      const matched = findBestGpsRouteForActivity(act, state.routes);
+      if (matched) {
+        act = enrichActivityWithRouteGps(act, matched);
+      }
     }
 
     set({
@@ -602,10 +615,17 @@ export const useAppStore = create<AppState>((set, get) => ({
       return null;
     }
 
-    const act = (await db.activities.get(activityId)) ?? state.activities.find((a) => a.id === activityId);
+    let act = (await db.activities.get(activityId)) ?? state.activities.find((a) => a.id === activityId);
     if (!act) {
       get().showToast('Aktivitas tidak ditemukan.', 'error');
       return null;
+    }
+
+    if (!inspectActivityGps(act).hasGps) {
+      const matched = findBestGpsRouteForActivity(act, state.routes);
+      if (matched) {
+        act = enrichActivityWithRouteGps(act, matched);
+      }
     }
 
     set({ stravaUploadingActivityId: activityId, stravaUploadStage: 'Menyiapkan upload Strava...' });
@@ -706,6 +726,23 @@ export const useAppStore = create<AppState>((set, get) => ({
     const activities = await db.activities.orderBy('startedAt').reverse().toArray();
     set({ activities });
     get().showToast('Riwayat latihan dihapus.', 'info');
+  },
+
+  attachRouteGpsToActivity: async (activityId, routeId) => {
+    const state = get();
+    const act =
+      (await db.activities.get(activityId)) ?? state.activities.find((a) => a.id === activityId);
+    const route = state.routes.find((r) => r.id === routeId);
+    if (!act || !route) {
+      get().showToast('Aktivitas atau rute GPS tidak ditemukan.', 'error');
+      return null;
+    }
+    const enriched = enrichActivityWithRouteGps(act, route);
+    await db.activities.put(enriched);
+    const activities = await db.activities.orderBy('startedAt').reverse().toArray();
+    set({ activities });
+    get().showToast(`Peta GPS "${route.name}" berhasil disematkan ke riwayat!`, 'success');
+    return enriched;
   },
 
   createTrainingPlan: async (input) => {
@@ -1251,14 +1288,17 @@ export const useAppStore = create<AppState>((set, get) => ({
     }
 
     const workout = state.workouts.find((w) => w.id === state.selectedWorkoutId);
-    const route = state.routes.find((r) => r.id === state.selectedRouteId);
+    const activeRoute =
+      state.rideMode === 'freeride' && state.freeRideRoute
+        ? state.freeRideRoute
+        : state.routes.find((r) => r.id === state.selectedRouteId);
     const defaultTitle =
       state.rideMode === 'erg' && workout
         ? `ERG: ${workout.name}`
         : state.rideMode === 'freeride' && state.freeRideRoute
           ? state.freeRideRoute.name
-          : state.rideMode === 'sim' && route
-            ? `SIM: ${route.name}`
+          : state.rideMode === 'sim' && activeRoute
+            ? `SIM: ${activeRoute.name}`
             : 'Manual Resistance Ride';
 
     const summary = summarizeActivity(state.recordedPoints, state.profile.ftp, state.profile.maxHr);
@@ -1268,8 +1308,8 @@ export const useAppStore = create<AppState>((set, get) => ({
       mode: state.rideMode,
       workoutId: state.rideMode === 'erg' ? workout?.id : undefined,
       workoutName: state.rideMode === 'erg' ? workout?.name : undefined,
-      routeId: state.rideMode === 'sim' ? route?.id : undefined,
-      routeName: state.rideMode === 'sim' ? route?.name : undefined,
+      routeId: activeRoute?.id,
+      routeName: activeRoute?.name,
       startedAt: state.startedAt ?? Date.now() - summary.durationSec * 1000,
       endedAt: Date.now(),
       ftpAtRide: state.profile.ftp,
