@@ -1,0 +1,79 @@
+{
+  "name": "training-bike",
+  "private": true,
+  "version": "1.0.3",
+  "description": "Offline-first cross-platform indoor cycling app with BLE FTMS/CPS/CSC/HRS, ERG & SIM modes, and Custom Workout Builder",
+  "type": "module",
+  "main": "electron/main.cjs",
+  "scripts": {
+    "dev": "vite",
+    "build": "tsc -b && vite build",
+    "preview": "vite preview",
+    "typecheck": "tsc -b --noEmit",
+    "test": "vitest",
+    "test:run": "vitest run",
+    "desktop:start": "npm run build && electron electron/main.cjs",
+    "desktop:build:win": "npm run build && electron-builder --win"
+  },
+  "build": {
+    "appId": "com.trainingbike.desktop",
+    "productName": "TrainingBike",
+    "directories": {
+      "output": "release",
+      "buildResources": "build"
+    },
+    "files": [
+      "dist/**/*",
+      "electron/**/*",
+      "build/icon.png",
+      "package.json"
+    ],
+    "win": {
+      "icon": "build/icon.ico",
+      "signAndEditExecutable": false,
+      "target": [
+        {
+          "target": "portable",
+          "arch": [
+            "x64"
+          ]
+        },
+        {
+          "target": "nsis",
+          "arch": [
+            "x64"
+          ]
+        }
+      ]
+    },
+    "portable": {
+      "artifactName": "${productName}-${version}-Portable-x64.${ext}"
+    },
+    "nsis": {
+      "oneClick": false,
+      "allowToChangeInstallationDirectory": true,
+      "artifactName": "${productName}-${version}-Setup-x64.${ext}"
+    }
+  },
+  "dependencies": {
+    "dexie": "^4.0.11",
+    "lucide-react": "^0.511.0",
+    "react": "^19.1.0",
+    "react-dom": "^19.1.0",
+    "zustand": "^5.0.5"
+  },
+  "devDependencies": {
+    "@tailwindcss/vite": "^4.1.7",
+    "@types/react": "^19.1.5",
+    "@types/react-dom": "^19.1.5",
+    "@types/web-bluetooth": "^0.0.21",
+    "@vitejs/plugin-react": "^4.5.0",
+    "electron": "^45.8.2",
+    "electron-builder": "^26.18.0",
+    "tailwindcss": "^4.1.7",
+    "typescript": "^5.8.3",
+    "vite": "^6.3.5",
+    "vite-plugin-pwa": "^1.0.0",
+    "vitest": "^3.1.4"
+  }
+}
