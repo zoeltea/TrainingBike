@@ -4,6 +4,7 @@ import type {
   BleDeviceInfo,
   CameraAngleMode,
   CockpitViewMode,
+  IntervalsConnectionConfig,
   LiveTelemetry,
   PowerSmoothing,
   RideMode,
@@ -25,6 +26,12 @@ import {
   hasElectronStravaBridge,
   uploadActivityRecordToStrava,
 } from '../core/strava/stravaClient';
+import {
+  formatIntervalsAthleteName,
+  normalizeIntervalsAthleteId,
+  testIntervalsConnection,
+  uploadActivityRecordToIntervals,
+} from '../core/integrations/intervalsClient';
 import { sensorManager } from '../core/ble/sensorManager';
 import { computeRollingAverage, summarizeActivity } from '../core/analytics';
 import { getRouteStateAtDistance, stepVirtualSpeedKmh } from '../core/physics';
@@ -111,7 +118,10 @@ interface AppState {
   recordedPoints: TelemetryPoint[];
   lastSavedActivityId: string | null;
 
-  // Strava sync state
+  // Cloud sync state (Intervals.icu + Strava)
+  intervalsConnecting: boolean;
+  intervalsUploadingActivityId: string | null;
+  intervalsUploadStage: string;
   stravaConnecting: boolean;
   stravaUploadingActivityId: string | null;
   stravaUploadStage: string;
@@ -122,8 +132,12 @@ interface AppState {
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   clearToast: () => void;
 
-  // Profile & Strava actions
+  // Profile & Cloud Sync actions
   updateProfile: (patch: Partial<RiderProfile>) => Promise<void>;
+  saveIntervalsSettings: (patch: Partial<IntervalsConnectionConfig>) => Promise<void>;
+  connectIntervals: (apiKey: string, athleteId?: string) => Promise<void>;
+  disconnectIntervals: () => Promise<void>;
+  uploadActivityToIntervals: (activityId: string) => Promise<ActivityRecord | null>;
   saveStravaSettings: (patch: Partial<StravaConnectionConfig>) => Promise<void>;
   connectStrava: (clientId: string, clientSecret: string) => Promise<void>;
   disconnectStrava: () => Promise<void>;
@@ -230,6 +244,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   telemetry: { ...EMPTY_TELEMETRY },
   recordedPoints: [],
   lastSavedActivityId: null,
+  intervalsConnecting: false,
+  intervalsUploadingActivityId: null,
+  intervalsUploadStage: '',
   stravaConnecting: false,
   stravaUploadingActivityId: null,
   stravaUploadStage: '',
@@ -371,6 +388,124 @@ export const useAppStore = create<AppState>((set, get) => ({
       powerSmoothing: updated.defaultSmoothing,
     });
     get().showToast('Profil pengendara disimpan secara offline.', 'success');
+  },
+
+  saveIntervalsSettings: async (patch) => {
+    const prev = get().profile.intervals ?? {
+      apiKey: '',
+      athleteId: '0',
+      autoUploadOnSave: false,
+    };
+    const nextIntervals: IntervalsConnectionConfig = { ...prev, ...patch };
+    const updated: RiderProfile = {
+      ...get().profile,
+      intervals: nextIntervals,
+      updatedAt: Date.now(),
+    };
+    await db.profiles.put(updated);
+    set({ profile: updated });
+  },
+
+  connectIntervals: async (apiKey, athleteId = '0') => {
+    const cleanKey = apiKey.trim();
+    const cleanAid = normalizeIntervalsAthleteId(athleteId);
+    if (!cleanKey) {
+      get().showToast('Masukkan Personal API Key Intervals.icu terlebih dahulu.', 'error');
+      return;
+    }
+
+    set({ intervalsConnecting: true });
+    try {
+      const athlete = await testIntervalsConnection({ apiKey: cleanKey, athleteId: cleanAid });
+      const prev = get().profile.intervals;
+      const connected: IntervalsConnectionConfig = {
+        apiKey: cleanKey,
+        athleteId: athlete.id ? String(athlete.id) : cleanAid,
+        athleteName: formatIntervalsAthleteName(athlete),
+        athleteAvatarUrl: athlete.profile_medium,
+        autoUploadOnSave: prev?.autoUploadOnSave ?? true,
+        connectedAt: Date.now(),
+      };
+      await get().saveIntervalsSettings(connected);
+      set({ intervalsConnecting: false });
+      get().showToast(`Terhubung ke Intervals.icu sebagai ${connected.athleteName}!`, 'success');
+    } catch (err) {
+      set({ intervalsConnecting: false });
+      get().showToast(
+        err instanceof Error ? err.message : 'Gagal menghubungkan ke Intervals.icu.',
+        'error',
+      );
+    }
+  },
+
+  disconnectIntervals: async () => {
+    await get().saveIntervalsSettings({
+      apiKey: '',
+      athleteId: '0',
+      athleteName: undefined,
+      athleteAvatarUrl: undefined,
+      connectedAt: undefined,
+    });
+    get().showToast('Koneksi Intervals.icu diputuskan.', 'info');
+  },
+
+  uploadActivityToIntervals: async (activityId) => {
+    const state = get();
+    const intervals = state.profile.intervals;
+    if (!intervals?.apiKey) {
+      get().showToast('Intervals.icu belum terhubung. Masukkan API Key di tab Profil.', 'error');
+      return null;
+    }
+
+    const act =
+      (await db.activities.get(activityId)) ?? state.activities.find((a) => a.id === activityId);
+    if (!act) {
+      get().showToast('Aktivitas tidak ditemukan.', 'error');
+      return null;
+    }
+
+    set({
+      intervalsUploadingActivityId: activityId,
+      intervalsUploadStage: 'Menyiapkan file .FIT...',
+    });
+    try {
+      const result = await uploadActivityRecordToIntervals(act, intervals, (stage) => {
+        set({ intervalsUploadStage: stage });
+      });
+
+      const updatedAct: ActivityRecord = {
+        ...act,
+        intervalsActivityId: result.activityId,
+        intervalsUrl: result.intervalsUrl,
+        intervalsUploadedAt: Date.now(),
+        intervalsUploadError: undefined,
+      };
+      await db.activities.put(updatedAct);
+      const activities = await db.activities.orderBy('startedAt').reverse().toArray();
+      set({
+        activities,
+        intervalsUploadingActivityId: null,
+        intervalsUploadStage: '',
+      });
+      get().showToast(`Berhasil diunggah ke Intervals.icu! (${updatedAct.title})`, 'success');
+      return updatedAct;
+    } catch (err) {
+      const msg =
+        err instanceof Error ? err.message : 'Gagal mengunggah aktivitas ke Intervals.icu.';
+      const failedAct: ActivityRecord = {
+        ...act,
+        intervalsUploadError: msg,
+      };
+      await db.activities.put(failedAct);
+      const activities = await db.activities.orderBy('startedAt').reverse().toArray();
+      set({
+        activities,
+        intervalsUploadingActivityId: null,
+        intervalsUploadStage: '',
+      });
+      get().showToast(msg, 'error');
+      return null;
+    }
   },
 
   saveStravaSettings: async (patch) => {
@@ -1224,7 +1359,12 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     get().showToast(planToastMsg ?? `Aktivitas "${record.title}" disimpan offline!`, 'success');
 
-    // Optional Auto-Upload to Strava in background when connected & online
+    // Optional Auto-Upload to Intervals.icu (Free Official API) & Strava when connected & online
+    const latestIntervals = get().profile.intervals;
+    if (latestIntervals?.autoUploadOnSave && latestIntervals.apiKey && get().isOnline) {
+      void get().uploadActivityToIntervals(record.id);
+    }
+
     const latestStrava = get().profile.strava;
     if (latestStrava?.autoUploadOnSave && latestStrava.refreshToken && get().isOnline) {
       void get().uploadActivityToStrava(record.id);

@@ -62,6 +62,13 @@ import {
   isStravaTokenExpired,
   uint8ArrayToBase64,
 } from '../strava/stravaClient';
+import {
+  buildIntervalsActivityUrl,
+  buildIntervalsAuthHeader,
+  extractIntervalsActivityId,
+  formatIntervalsAthleteName,
+  normalizeIntervalsAthleteId,
+} from '../integrations/intervalsClient';
 import type { ActivityRecord } from '../../types/cycling';
 
 describe('BLE GATT Parsers & FTMS Encoders', () => {
@@ -742,5 +749,16 @@ describe('Strava OAuth2 & GPS .FIT Upload Helpers', () => {
     expect(isStravaTokenExpired(1200, 1000)).toBe(true); // within 5m safety window
     expect(isStravaTokenExpired(2000, 1000)).toBe(false);
     expect(formatAthleteName({ id: 9, firstname: 'Zul', lastname: 'Yatman' })).toBe('Zul Yatman');
+  });
+
+  it('builds Intervals.icu HTTP Basic Auth header (API_KEY:<key>), URLs, and response parsers accurately', () => {
+    const hdr = buildIntervalsAuthHeader('my_secret_key_123');
+    expect(hdr).toBe(`Basic ${Buffer.from('API_KEY:my_secret_key_123').toString('base64')}`);
+    expect(normalizeIntervalsAthleteId('')).toBe('0');
+    expect(normalizeIntervalsAthleteId(' i98765 ')).toBe('i98765');
+    expect(extractIntervalsActivityId({ id: 'i12345678' })).toBe('i12345678');
+    expect(extractIntervalsActivityId({ activities: [{ id: 'i998877' }] })).toBe('i998877');
+    expect(buildIntervalsActivityUrl('i12345678')).toBe('https://intervals.icu/activities/i12345678');
+    expect(formatIntervalsAthleteName({ id: 'i42', name: 'Zul Yatman' })).toBe('Zul Yatman');
   });
 });

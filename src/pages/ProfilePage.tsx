@@ -4,6 +4,8 @@ import {
   CheckCircle2,
   Database,
   ExternalLink,
+  Eye,
+  EyeOff,
   Heart,
   Link2,
   Loader2,
@@ -34,18 +36,30 @@ export function ProfilePage() {
   const routes = useAppStore((s) => s.routes);
   const activities = useAppStore((s) => s.activities);
   const updateProfile = useAppStore((s) => s.updateProfile);
+  const saveIntervalsSettings = useAppStore((s) => s.saveIntervalsSettings);
+  const connectIntervals = useAppStore((s) => s.connectIntervals);
+  const disconnectIntervals = useAppStore((s) => s.disconnectIntervals);
+  const intervalsConnecting = useAppStore((s) => s.intervalsConnecting);
   const saveStravaSettings = useAppStore((s) => s.saveStravaSettings);
   const connectStrava = useAppStore((s) => s.connectStrava);
   const disconnectStrava = useAppStore((s) => s.disconnectStrava);
   const stravaConnecting = useAppStore((s) => s.stravaConnecting);
 
   const [form, setForm] = useState<RiderProfile>(profile);
+  const [intervalsApiKey, setIntervalsApiKey] = useState(profile.intervals?.apiKey ?? '');
+  const [intervalsAthleteId, setIntervalsAthleteId] = useState(profile.intervals?.athleteId ?? '0');
+  const [showIntervalsKey, setShowIntervalsKey] = useState(false);
+
   const [stravaClientId, setStravaClientId] = useState(profile.strava?.clientId ?? '');
   const [stravaClientSecret, setStravaClientSecret] = useState(profile.strava?.clientSecret ?? '');
+  const [showStravaSecret, setShowStravaSecret] = useState(false);
+  const [showStravaOAuth, setShowStravaOAuth] = useState(false);
   const [callbackHint, setCallbackHint] = useState('localhost');
 
   useEffect(() => {
     setForm(profile);
+    if (profile.intervals?.apiKey !== undefined) setIntervalsApiKey(profile.intervals.apiKey);
+    if (profile.intervals?.athleteId !== undefined) setIntervalsAthleteId(profile.intervals.athleteId);
     if (profile.strava?.clientId !== undefined) setStravaClientId(profile.strava.clientId);
     if (profile.strava?.clientSecret !== undefined) setStravaClientSecret(profile.strava.clientSecret);
   }, [profile]);
@@ -58,6 +72,7 @@ export function ProfilePage() {
     }
   }, []);
 
+  const intervalsConnected = Boolean(profile.intervals?.apiKey && profile.intervals?.connectedAt);
   const stravaConnected = Boolean(profile.strava?.accessToken && profile.strava?.refreshToken);
 
   const powerZones = getPowerZones(form.ftp);
@@ -385,21 +400,187 @@ export function ProfilePage() {
             </span>
           </div>
 
-          {/* STRAVA DIRECT UPLOAD INTEGRATION */}
-          <div className="p-5 rounded-xl bg-[#131518] border border-[#fc4c02]/35 space-y-4">
+          {/* INTERVALS.ICU DIRECT UPLOAD INTEGRATION (100% FREE OFFICIAL API) */}
+          <div className="p-5 rounded-xl bg-[#131518] border border-emerald-500/35 space-y-4">
             <div className="flex items-start justify-between gap-3">
               <div>
                 <div className="font-semibold text-[#f4f4f2] text-sm flex items-center gap-2">
-                  <UploadCloud className="w-4 h-4 text-[#fc4c02]" /> Integrasi Strava (Upload .FIT Langsung)
+                  <UploadCloud className="w-4 h-4 text-emerald-400" /> Integrasi Intervals.icu
+                  <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-300 text-[10px] font-mono">
+                    GRATIS · API RESMI
+                  </span>
                 </div>
                 <p className="text-[11px] text-[#8c919a] mt-1">
-                  Hubungkan akun Strava via OAuth2 untuk mengunggah hasil latihan (Power, HR, Cadence, &amp; peta GPS RSHS–Lembang) langsung dari menu Riwayat atau otomatis saat sesi selesai.
+                  Auto-upload file <code>.FIT</code> lengkap (Power Curve, HR, Cadence, Fitness/Fatigue CTL-ATL-TSB, eFTP, &amp; peta GPS RSHS–Lembang) tanpa perlu langganan berbayar.
                 </p>
               </div>
-              {stravaConnected && (
+              {intervalsConnected && (
                 <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-semibold shrink-0 inline-flex items-center gap-1">
                   <CheckCircle2 className="w-3 h-3" /> Terhubung
                 </span>
+              )}
+            </div>
+
+            {intervalsConnected && profile.intervals ? (
+              <div className="p-3.5 rounded-lg bg-[#0c0d0f] border border-white/[0.08] space-y-3">
+                <div className="flex items-center justify-between gap-3">
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    {profile.intervals.athleteAvatarUrl ? (
+                      <img
+                        src={profile.intervals.athleteAvatarUrl}
+                        alt={profile.intervals.athleteName}
+                        className="w-9 h-9 rounded-full border border-emerald-400/60 object-cover"
+                      />
+                    ) : (
+                      <div className="w-9 h-9 rounded-full bg-emerald-500/20 text-emerald-300 flex items-center justify-center font-bold text-xs font-mono">
+                        ICU
+                      </div>
+                    )}
+                    <div className="min-w-0">
+                      <div className="text-xs font-semibold text-[#f4f4f2] truncate">
+                        {profile.intervals.athleteName || 'Intervals.icu Athlete'}
+                      </div>
+                      <div className="text-[10px] font-mono text-[#8c919a]">
+                        Athlete ID: {profile.intervals.athleteId} · API Key tersimpan lokal
+                      </div>
+                    </div>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void disconnectIntervals()}
+                    className="px-2.5 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-rose-500/15 border border-white/10 text-rose-400 text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shrink-0"
+                  >
+                    <Unlink className="w-3 h-3" /> Putuskan
+                  </button>
+                </div>
+
+                <div className="pt-2.5 border-t border-white/[0.07] text-xs">
+                  <label className="flex items-center justify-between gap-2 cursor-pointer">
+                    <span className="text-[#c7cbd1]">
+                      Auto-upload ke Intervals.icu saat klik &ldquo;Selesai &amp; Simpan&rdquo;
+                    </span>
+                    <input
+                      type="checkbox"
+                      checked={Boolean(profile.intervals.autoUploadOnSave)}
+                      onChange={(e) => void saveIntervalsSettings({ autoUploadOnSave: e.target.checked })}
+                      className="accent-emerald-500 w-4 h-4 cursor-pointer"
+                    />
+                  </label>
+                </div>
+              </div>
+            ) : (
+              <div className="space-y-3">
+                <div className="p-3 rounded-lg bg-[#0c0d0f] border border-white/[0.07] text-[11px] text-[#9ca3af] space-y-1.5 leading-relaxed">
+                  <div className="font-semibold text-[#f4f4f2]">Cara Cepat (Gratis, 15 Detik):</div>
+                  <ol className="list-decimal list-inside space-y-0.5">
+                    <li>
+                      Login gratis di{' '}
+                      <a
+                        href="https://intervals.icu/settings"
+                        target="_blank"
+                        rel="noreferrer"
+                        className="text-emerald-400 hover:underline inline-flex items-center gap-0.5 font-medium"
+                      >
+                        intervals.icu/settings <ExternalLink className="w-3 h-3" />
+                      </a>{' '}
+                      lalu gulir ke bagian <strong>Developer Settings</strong>.
+                    </li>
+                    <li>
+                      Klik <strong>API Key</strong> → buat &amp; salin <strong>Personal API Key</strong> (Athlete ID cukup dibiarkan <code className="px-1 py-0.5 rounded bg-[#1a1d22] text-[#f4f4f2]">0</code> untuk deteksi otomatis).
+                    </li>
+                    <li>Tempel di bawah lalu klik <strong>Uji &amp; Hubungkan Intervals.icu</strong>.</li>
+                  </ol>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-3 gap-3 text-xs">
+                  <div className="sm:col-span-2">
+                    <label className="block text-[#8c919a] mb-1">Personal API Key</label>
+                    <div className="relative">
+                      <input
+                        type="text"
+                        name="intervals_icu_api_key"
+                        autoComplete="off"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        value={intervalsApiKey}
+                        onChange={(e) => setIntervalsApiKey(e.target.value)}
+                        placeholder="Tempel API Key dari Intervals.icu..."
+                        style={
+                          showIntervalsKey
+                            ? undefined
+                            : ({ WebkitTextSecurity: 'disc' } as React.CSSProperties)
+                        }
+                        className="w-full pl-3 pr-9 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-xs font-mono text-[#f4f4f2] focus:outline-none focus:border-emerald-400"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowIntervalsKey((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#8c919a] hover:text-[#f4f4f2] cursor-pointer"
+                        title={showIntervalsKey ? 'Sembunyikan API Key' : 'Lihat API Key'}
+                      >
+                        {showIntervalsKey ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
+                  </div>
+                  <div>
+                    <label className="block text-[#8c919a] mb-1">Athlete ID (opsional)</label>
+                    <input
+                      type="text"
+                      name="intervals_icu_athlete_id"
+                      autoComplete="off"
+                      spellCheck={false}
+                      value={intervalsAthleteId}
+                      onChange={(e) => setIntervalsAthleteId(e.target.value)}
+                      placeholder="0 (otomatis)"
+                      className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-xs font-mono text-[#f4f4f2] focus:outline-none focus:border-emerald-400"
+                    />
+                  </div>
+                </div>
+
+                <button
+                  type="button"
+                  disabled={intervalsConnecting || !intervalsApiKey.trim()}
+                  onClick={() => void connectIntervals(intervalsApiKey, intervalsAthleteId)}
+                  className="w-full px-4 py-2.5 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-50 text-[#0c0d0f] font-bold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                >
+                  {intervalsConnecting ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" /> Memverifikasi API Key...
+                    </>
+                  ) : (
+                    <>
+                      <Link2 className="w-3.5 h-3.5" /> Uji &amp; Hubungkan Intervals.icu
+                    </>
+                  )}
+                </button>
+              </div>
+            )}
+          </div>
+
+          {/* STRAVA DIRECT UPLOAD INTEGRATION (OPTIONAL — REQUIRES STRAVA SUBSCRIPTION FOR API) */}
+          <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] space-y-3">
+            <div className="flex items-center justify-between gap-3">
+              <div>
+                <div className="font-semibold text-[#f4f4f2] text-xs flex items-center gap-2">
+                  <UploadCloud className="w-3.5 h-3.5 text-[#fc4c02]" /> Strava OAuth2 API (Khusus Subscriber)
+                </div>
+                <p className="text-[11px] text-[#8c919a] mt-0.5">
+                  Akun Strava gratis tetap bisa upload <code>.FIT</code> secara gratis via tombol <strong>Strava Web</strong> di menu Riwayat.
+                </p>
+              </div>
+              {stravaConnected ? (
+                <span className="px-2 py-0.5 rounded bg-emerald-500/15 border border-emerald-500/35 text-emerald-300 text-[10px] font-mono font-semibold shrink-0 inline-flex items-center gap-1">
+                  <CheckCircle2 className="w-3 h-3" /> Terhubung
+                </span>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => setShowStravaOAuth((v) => !v)}
+                  className="px-2.5 py-1 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[11px] text-[#c7cbd1] cursor-pointer shrink-0"
+                >
+                  {showStravaOAuth ? 'Tutup' : 'Atur API'}
+                </button>
               )}
             </div>
 
@@ -457,41 +638,37 @@ export function ProfilePage() {
                   </label>
                 </div>
               </div>
-            ) : (
-              <div className="space-y-3">
-                <div className="p-3 rounded-lg bg-[#0c0d0f] border border-white/[0.07] text-[11px] text-[#9ca3af] space-y-1.5 leading-relaxed">
-                  <div className="font-semibold text-[#f4f4f2]">Cara Cepat Mendapatkan Strava API Key (Gratis, 1 Menit):</div>
-                  <ol className="list-decimal list-inside space-y-0.5">
-                    <li>
-                      Buka{' '}
-                      <a
-                        href="https://www.strava.com/settings/api"
-                        target="_blank"
-                        rel="noreferrer"
-                        className="text-[#fc4c02] hover:underline inline-flex items-center gap-0.5 font-medium"
-                      >
-                        strava.com/settings/api <ExternalLink className="w-3 h-3" />
-                      </a>{' '}
-                      lalu buat aplikasi pribadi (misal nama: <code className="text-[#f4f4f2]">TrainingBike</code>).
-                    </li>
-                    <li>
-                      Isi <strong>Authorization Callback Domain</strong> dengan{' '}
-                      <code className="px-1 py-0.5 rounded bg-[#1a1d22] text-[#f4f4f2]">localhost</code>.
-                    </li>
-                    <li>
-                      Salin <strong>Client ID</strong> dan <strong>Client Secret</strong> ke kolom di bawah (disimpan lokal di perangkatmu saja), lalu klik <strong>Hubungkan Strava</strong>.
-                    </li>
-                  </ol>
-                  <div className="text-[10px] font-mono text-[#6c727c] pt-1 truncate" title={callbackHint}>
+            ) : showStravaOAuth ? (
+              <div className="space-y-3 pt-1">
+                <div className="p-3 rounded-lg bg-[#0c0d0f] border border-white/[0.07] text-[11px] text-[#9ca3af] space-y-1 leading-relaxed">
+                  <div>
+                    Khusus akun <strong>Strava Subscriber</strong>: buat aplikasi di{' '}
+                    <a
+                      href="https://www.strava.com/settings/api"
+                      target="_blank"
+                      rel="noreferrer"
+                      className="text-[#fc4c02] hover:underline inline-flex items-center gap-0.5 font-medium"
+                    >
+                      strava.com/settings/api <ExternalLink className="w-3 h-3" />
+                    </a>{' '}
+                    dengan Callback Domain <code className="text-[#f4f4f2]">localhost</code>.
+                  </div>
+                  <div className="text-[10px] font-mono text-[#6c727c] truncate" title={callbackHint}>
                     Redirect URI: {callbackHint}
                   </div>
                 </div>
 
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                   <div>
-                    <label className="block text-[#8c919a] mb-1">Strava Client ID</label>
+                    <label className="block text-[#8c919a] mb-1">Strava Client ID (Angka)</label>
                     <input
                       type="text"
+                      name="strava_api_client_id"
+                      inputMode="numeric"
+                      autoComplete="off"
+                      spellCheck={false}
+                      data-lpignore="true"
+                      data-1p-ignore="true"
                       value={stravaClientId}
                       onChange={(e) => setStravaClientId(e.target.value)}
                       placeholder="Contoh: 123456"
@@ -500,13 +677,33 @@ export function ProfilePage() {
                   </div>
                   <div>
                     <label className="block text-[#8c919a] mb-1">Strava Client Secret</label>
-                    <input
-                      type="password"
-                      value={stravaClientSecret}
-                      onChange={(e) => setStravaClientSecret(e.target.value)}
-                      placeholder="40 karakter hex secret..."
-                      className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-xs font-mono text-[#f4f4f2] focus:outline-none focus:border-[#fc4c02]"
-                    />
+                    <div className="relative">
+                      <input
+                        type="text"
+                        name="strava_api_client_secret"
+                        autoComplete="off"
+                        spellCheck={false}
+                        data-lpignore="true"
+                        data-1p-ignore="true"
+                        value={stravaClientSecret}
+                        onChange={(e) => setStravaClientSecret(e.target.value)}
+                        placeholder="40 karakter hex secret..."
+                        style={
+                          showStravaSecret
+                            ? undefined
+                            : ({ WebkitTextSecurity: 'disc' } as React.CSSProperties)
+                        }
+                        className="w-full pl-3 pr-9 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-xs font-mono text-[#f4f4f2] focus:outline-none focus:border-[#fc4c02]"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowStravaSecret((v) => !v)}
+                        className="absolute right-2 top-1/2 -translate-y-1/2 p-1 text-[#8c919a] hover:text-[#f4f4f2] cursor-pointer"
+                        title={showStravaSecret ? 'Sembunyikan Secret' : 'Lihat Secret'}
+                      >
+                        {showStravaSecret ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5" />}
+                      </button>
+                    </div>
                   </div>
                 </div>
 
@@ -514,7 +711,7 @@ export function ProfilePage() {
                   type="button"
                   disabled={stravaConnecting || !stravaClientId.trim() || !stravaClientSecret.trim()}
                   onClick={() => void connectStrava(stravaClientId, stravaClientSecret)}
-                  className="w-full px-4 py-2.5 rounded-lg bg-[#fc4c02] hover:bg-[#ff5e1a] disabled:opacity-50 text-white font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
+                  className="w-full px-4 py-2 rounded-lg bg-[#fc4c02] hover:bg-[#ff5e1a] disabled:opacity-50 text-white font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer transition-colors"
                 >
                   {stravaConnecting ? (
                     <>
@@ -527,7 +724,7 @@ export function ProfilePage() {
                   )}
                 </button>
               </div>
-            )}
+            ) : null}
           </div>
         </div>
       </div>

@@ -21,6 +21,15 @@ export type SensorRole = 'power' | 'cadence' | 'speed' | 'heartRate' | 'controll
 
 export type SensorCapability = 'ftms' | 'cps' | 'csc' | 'hrs';
 
+export interface IntervalsConnectionConfig {
+  apiKey: string;
+  athleteId: string; // '0' auto-resolves to the API key owner
+  athleteName?: string;
+  athleteAvatarUrl?: string;
+  autoUploadOnSave: boolean;
+  connectedAt?: number;
+}
+
 export interface StravaConnectionConfig {
   clientId: string;
   clientSecret: string;
@@ -56,6 +65,7 @@ export interface RiderProfile {
   botDensity?: BotPelotonDensity;
   jerseyColor?: string;
   bikeColor?: string;
+  intervals?: IntervalsConnectionConfig;
   strava?: StravaConnectionConfig;
   updatedAt: number;
 }
@@ -314,6 +324,10 @@ export interface ActivityRecord {
   stravaUrl?: string;
   stravaUploadedAt?: number;
   stravaUploadError?: string;
+  intervalsActivityId?: string;
+  intervalsUrl?: string;
+  intervalsUploadedAt?: number;
+  intervalsUploadError?: string;
 }
 
 export interface BleDeviceInfo {

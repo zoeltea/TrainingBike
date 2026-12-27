@@ -12,6 +12,11 @@ export default defineConfig({
         changeOrigin: true,
         rewrite: (path) => path.replace(/^\/strava-api/, ''),
       },
+      '/intervals-api': {
+        target: 'https://intervals.icu',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/intervals-api/, ''),
+      },
     },
   },
   plugins: [

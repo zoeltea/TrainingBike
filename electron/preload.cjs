@@ -18,4 +18,8 @@ contextBridge.exposeInMainWorld('trainingBikeDesktop', {
     uploadFit: (params) => ipcRenderer.invoke('strava:upload-fit', params),
     pollUpload: (params) => ipcRenderer.invoke('strava:poll-upload', params),
   },
+  intervals: {
+    testConnection: (params) => ipcRenderer.invoke('intervals:test-connection', params),
+    uploadFit: (params) => ipcRenderer.invoke('intervals:upload-fit', params),
+  },
 });

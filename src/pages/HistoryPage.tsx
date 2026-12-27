@@ -34,10 +34,14 @@ export function HistoryPage() {
   const lastSavedActivityId = useAppStore((s) => s.lastSavedActivityId);
   const deleteActivity = useAppStore((s) => s.deleteActivity);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const uploadActivityToIntervals = useAppStore((s) => s.uploadActivityToIntervals);
+  const intervalsUploadingActivityId = useAppStore((s) => s.intervalsUploadingActivityId);
+  const intervalsUploadStage = useAppStore((s) => s.intervalsUploadStage);
   const uploadActivityToStrava = useAppStore((s) => s.uploadActivityToStrava);
   const stravaUploadingActivityId = useAppStore((s) => s.stravaUploadingActivityId);
   const stravaUploadStage = useAppStore((s) => s.stravaUploadStage);
 
+  const intervalsConnected = Boolean(profile.intervals?.apiKey && profile.intervals?.connectedAt);
   const stravaConnected = Boolean(profile.strava?.accessToken && profile.strava?.refreshToken);
 
   const [selectedId, setSelectedId] = useState<string | null>(lastSavedActivityId);
@@ -82,6 +86,11 @@ export function HistoryPage() {
     const slug = act.title.toLowerCase().replace(/[^a-z0-9]+/g, '_');
     const copy = new Uint8Array(fitBytes);
     triggerDownload(`${slug}_${act.startedAt}.fit`, copy.buffer, 'application/octet-stream');
+  };
+
+  const handleQuickStravaFreeUpload = (act: ActivityRecord) => {
+    handleExportFit(act);
+    window.open('https://www.strava.com/upload/select', '_blank', 'noopener,noreferrer');
   };
 
   return (
@@ -170,6 +179,11 @@ export function HistoryPage() {
                   <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
                     <span className="flex items-center gap-1.5">
                       <span className="uppercase text-[#f05423]">{act.mode}</span>
+                      {act.intervalsUrl && (
+                        <span className="px-1.5 py-0.2 rounded bg-emerald-500/20 text-emerald-300 text-[9px] font-bold">
+                          ICU ✓
+                        </span>
+                      )}
                       {act.stravaUrl && (
                         <span className="px-1.5 py-0.2 rounded bg-[#fc4c02]/20 text-[#fc4c02] text-[9px] font-bold">
                           STRAVA ✓
@@ -225,21 +239,57 @@ export function HistoryPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
-                  {/* Strava Direct Upload / View Button */}
+                  {/* Primary: Intervals.icu Free Official API Upload */}
+                  {active.intervalsUrl ? (
+                    <a
+                      href={active.intervalsUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/45 text-emerald-300 font-semibold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Lihat di Intervals.icu <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : intervalsConnected ? (
+                    <button
+                      onClick={() => void uploadActivityToIntervals(active.id)}
+                      disabled={intervalsUploadingActivityId !== null}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-[#0c0d0f] font-bold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {intervalsUploadingActivityId === active.id ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> {intervalsUploadStage || 'Mengunggah...'}
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="w-3.5 h-3.5" /> Upload Intervals.icu
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => setActiveTab('profile')}
+                      className="px-3.5 py-2 rounded-lg bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-500/40 text-emerald-300 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Hubungkan Intervals.icu (Gratis) di menu Profil untuk auto-upload 1-klik"
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" /> Hubungkan Intervals.icu
+                    </button>
+                  )}
+
+                  {/* Secondary: Strava Direct API (if connected) OR Free 1-Click Strava Web Upload */}
                   {active.stravaUrl ? (
                     <a
                       href={active.stravaUrl}
                       target="_blank"
                       rel="noreferrer"
-                      className="px-3.5 py-2 rounded-lg bg-[#fc4c02]/15 hover:bg-[#fc4c02]/25 border border-[#fc4c02]/45 text-[#fc4c02] font-semibold text-xs inline-flex items-center gap-1.5"
+                      className="px-3 py-2 rounded-lg bg-[#fc4c02]/15 hover:bg-[#fc4c02]/25 border border-[#fc4c02]/45 text-[#fc4c02] font-semibold text-xs inline-flex items-center gap-1.5"
                     >
-                      <CheckCircle2 className="w-3.5 h-3.5" /> Lihat di Strava <ExternalLink className="w-3 h-3" />
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Strava <ExternalLink className="w-3 h-3" />
                     </a>
                   ) : stravaConnected ? (
                     <button
                       onClick={() => void uploadActivityToStrava(active.id)}
                       disabled={stravaUploadingActivityId !== null}
-                      className="px-3.5 py-2 rounded-lg bg-[#fc4c02] hover:bg-[#ff5e1a] disabled:opacity-60 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      className="px-3 py-2 rounded-lg bg-[#fc4c02] hover:bg-[#ff5e1a] disabled:opacity-60 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                     >
                       {stravaUploadingActivityId === active.id ? (
                         <>
@@ -247,29 +297,29 @@ export function HistoryPage() {
                         </>
                       ) : (
                         <>
-                          <UploadCloud className="w-3.5 h-3.5" /> Upload ke Strava
+                          <UploadCloud className="w-3.5 h-3.5" /> Strava
                         </>
                       )}
                     </button>
                   ) : (
                     <button
-                      onClick={() => setActiveTab('profile')}
-                      className="px-3.5 py-2 rounded-lg bg-[#fc4c02]/15 hover:bg-[#fc4c02]/25 border border-[#fc4c02]/40 text-[#fc4c02] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
-                      title="Hubungkan akun Strava di menu Profil untuk upload 1-klik"
+                      onClick={() => handleQuickStravaFreeUpload(active)}
+                      className="px-3 py-2 rounded-lg bg-[#fc4c02]/12 hover:bg-[#fc4c02]/22 border border-[#fc4c02]/35 text-[#fc4c02] font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Unduh .FIT & langsung buka halaman upload gratis resmi Strava"
                     >
-                      <UploadCloud className="w-3.5 h-3.5" /> Hubungkan Strava
+                      <ExternalLink className="w-3.5 h-3.5" /> Strava Web (.FIT)
                     </button>
                   )}
 
                   <button
                     onClick={() => handleExportFit(active)}
-                    className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <Download className="w-3.5 h-3.5 text-[#f05423]" /> .FIT
                   </button>
                   <button
                     onClick={() => handleExportTcx(active)}
-                    className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <FileCode2 className="w-3.5 h-3.5 text-[#8c919a]" /> .TCX
                   </button>
@@ -285,6 +335,12 @@ export function HistoryPage() {
                   </button>
                 </div>
               </div>
+
+              {active.intervalsUploadError && !active.intervalsUrl && (
+                <div className="px-3.5 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300">
+                  Upload Intervals.icu terakhir gagal: {active.intervalsUploadError}
+                </div>
+              )}
 
               {active.stravaUploadError && !active.stravaUrl && (
                 <div className="px-3.5 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">

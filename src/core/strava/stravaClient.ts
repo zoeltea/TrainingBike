@@ -63,6 +63,7 @@ declare global {
       selectBleDevice: (deviceId: string) => void;
       cancelBleSelection: () => void;
       strava?: StravaDesktopBridge;
+      intervals?: import('../integrations/intervalsClient').IntervalsDesktopBridge;
     };
   }
 }

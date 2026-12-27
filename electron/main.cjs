@@ -333,6 +333,68 @@ ipcMain.handle('strava:poll-upload', async (_event, { accessToken, uploadId }) =
   return parseStravaJson(res, 'Gagal cek status upload Strava');
 });
 
+// --- INTERVALS.ICU OFFICIAL API v1 BRIDGE (100% Free Personal API Key, Zero CORS) ---
+function buildIntervalsBasicAuth(apiKey) {
+  return `Basic ${Buffer.from(`API_KEY:${String(apiKey || '').trim()}`, 'utf-8').toString('base64')}`;
+}
+
+async function parseIntervalsResponse(res, label) {
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    const msg =
+      (json && (json.error || json.message)) ||
+      (res.status === 401 || res.status === 403
+        ? 'API Key tidak valid atau Athlete ID salah.'
+        : text.slice(0, 200));
+    throw new Error(`${label} (HTTP ${res.status}): ${msg}`);
+  }
+  return json || {};
+}
+
+ipcMain.handle('intervals:test-connection', async (_event, { apiKey, athleteId }) => {
+  const aid = encodeURIComponent(String(athleteId || '0').trim() || '0');
+  const res = await fetch(`https://intervals.icu/api/v1/athlete/${aid}`, {
+    method: 'GET',
+    headers: {
+      Authorization: buildIntervalsBasicAuth(apiKey),
+      Accept: 'application/json',
+    },
+  });
+  return parseIntervalsResponse(res, 'Gagal verifikasi Intervals.icu');
+});
+
+ipcMain.handle(
+  'intervals:upload-fit',
+  async (_event, { apiKey, athleteId, fitBase64, filename, name, description, externalId }) => {
+    const aid = encodeURIComponent(String(athleteId || '0').trim() || '0');
+    const qs = new URLSearchParams({
+      name: String(name || 'TrainingBike Ride'),
+      description: String(description || ''),
+      external_id: String(externalId || `trainingbike_${Date.now()}`),
+    });
+
+    const bytes = Buffer.from(fitBase64, 'base64');
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: 'application/octet-stream' }), filename || 'ride.fit');
+
+    const res = await fetch(`https://intervals.icu/api/v1/athlete/${aid}/activities?${qs.toString()}`, {
+      method: 'POST',
+      headers: {
+        Authorization: buildIntervalsBasicAuth(apiKey),
+        Accept: 'application/json',
+      },
+      body: form,
+    });
+    return parseIntervalsResponse(res, 'Gagal mengunggah .FIT ke Intervals.icu');
+  },
+);
+
 app.whenReady().then(() => {
   void createWindow();
 
