@@ -19,103 +19,346 @@ export interface Road3DVisual {
   dispose: () => void;
 }
 
-function createAsphaltTexture(): THREE.CanvasTexture {
-  const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 1024;
-  const ctx = canvas.getContext('2d')!;
+/**
+ * High-detail procedural sunlit mountain road asphalt (albedo + bump + roughness maps).
+ * Matches the weathered slate-grey Lembang highland tarmac with organic micro-cracks,
+ * subtle tire-wear sheen, crisp white edge stripes, and dashed center line.
+ */
+function createAsphaltTextures(maxAnisotropy: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+  roughnessMap: THREE.CanvasTexture;
+} {
+  const w = 1024;
+  const h = 1024;
 
-  // Realistic weathered slate-grey mountain road asphalt
-  ctx.fillStyle = '#3b414c';
-  ctx.fillRect(0, 0, 512, 1024);
+  // 1. Albedo Canvas
+  const cColor = document.createElement('canvas');
+  cColor.width = w;
+  cColor.height = h;
+  const ctx = cColor.getContext('2d')!;
 
-  // Subtle tire wear lanes (slightly darker polished tracks)
-  const drawTrack = (cx: number, w: number, alpha: number) => {
-    const g = ctx.createLinearGradient(cx - w, 0, cx + w, 0);
-    g.addColorStop(0, 'rgba(20,24,30,0)');
-    g.addColorStop(0.5, `rgba(20,24,30,${alpha})`);
-    g.addColorStop(1, 'rgba(20,24,30,0)');
+  // Warm sunlit weathered mountain tarmac base
+  ctx.fillStyle = '#5c626c';
+  ctx.fillRect(0, 0, w, h);
+
+  // Subtle tonal asphalt patches for lived-in realism
+  for (let i = 0; i < 42; i++) {
+    const px = ((i * 173 + 41) % w);
+    const py = ((i * 263 + 89) % h);
+    const rx = 50 + (i % 5) * 28;
+    const ry = 80 + (i % 7) * 34;
+    const shade = i % 2 === 0 ? 'rgba(42,47,54,0.16)' : 'rgba(130,136,144,0.12)';
+    const g = ctx.createRadialGradient(px, py, 6, px, py, Math.max(rx, ry));
+    g.addColorStop(0, shade);
+    g.addColorStop(1, 'rgba(92,98,108,0)');
     ctx.fillStyle = g;
-    ctx.fillRect(cx - w, 0, w * 2, 1024);
-  };
-  drawTrack(118, 46, 0.24);
-  drawTrack(182, 42, 0.2);
-  drawTrack(330, 42, 0.22);
-  drawTrack(394, 46, 0.24);
+    ctx.fillRect(px - rx, py - ry, rx * 2, ry * 2);
+  }
 
-  // Fine deterministic aggregate grain & road texture
-  for (let i = 0; i < 16000; i++) {
-    const x = (i * 97 + ((i >> 5) * 29)) % 512;
-    const y = (i * 223 + ((i >> 4) * 53)) % 1024;
-    const v = 46 + (i % 34);
-    ctx.fillStyle = `rgb(${v},${v + 2},${v + 6})`;
+  // Polished darker tire-wear tracks in both lanes
+  const drawTrack = (cx: number, trackW: number, alpha: number) => {
+    const g = ctx.createLinearGradient(cx - trackW, 0, cx + trackW, 0);
+    g.addColorStop(0, 'rgba(32,36,42,0)');
+    g.addColorStop(0.5, `rgba(32,36,42,${alpha})`);
+    g.addColorStop(1, 'rgba(32,36,42,0)');
+    ctx.fillStyle = g;
+    ctx.fillRect(cx - trackW, 0, trackW * 2, h);
+  };
+  drawTrack(220, 72, 0.22);
+  drawTrack(365, 68, 0.18);
+  drawTrack(655, 68, 0.19);
+  drawTrack(800, 72, 0.22);
+
+  // Fine mineral aggregate stone grain
+  for (let i = 0; i < 42000; i++) {
+    const x = (i * 197 + ((i >> 6) * 53)) % w;
+    const y = (i * 389 + ((i >> 5) * 97)) % h;
+    const v = 70 + (i % 46);
+    ctx.fillStyle = `rgb(${v},${v + 2},${v + 5})`;
     ctx.fillRect(x, y, 2, 2);
   }
 
-  // Subtle longitudinal tarmac tar cracks for realism
-  ctx.strokeStyle = 'rgba(24,28,34,0.35)';
-  ctx.lineWidth = 2;
-  ctx.beginPath();
-  ctx.moveTo(254, 0);
-  ctx.lineTo(256, 1024);
-  ctx.stroke();
-
-  // Slightly weathered shoulder edge gravel strips
-  ctx.fillStyle = 'rgba(130, 122, 106, 0.28)';
-  ctx.fillRect(0, 0, 18, 1024);
-  ctx.fillRect(494, 0, 18, 1024);
-
-  // Clean crisp white road edge lines
-  ctx.fillStyle = '#e5e7eb';
-  ctx.fillRect(22, 0, 9, 1024);
-  ctx.fillRect(481, 0, 9, 1024);
-
-  // Clean dashed center divider line (matching Bandung/Lembang mountain roads & mockup!)
-  ctx.fillStyle = 'rgba(241, 245, 249, 0.88)';
-  for (let y = 40; y < 1024; y += 256) {
-    ctx.fillRect(251, y, 10, 118);
+  // Natural meandering tar repair seams & fine asphalt cracks (seamless vertical wrap)
+  ctx.strokeStyle = 'rgba(34,38,44,0.42)';
+  ctx.lineWidth = 2.2;
+  const crackSeeds = [190, 508, 725, 845];
+  for (let c = 0; c < crackSeeds.length; c++) {
+    ctx.beginPath();
+    let cx = crackSeeds[c];
+    ctx.moveTo(cx, 0);
+    for (let y = 0; y <= h; y += 32) {
+      const sway = Math.sin((y / h) * Math.PI * 4 + c * 1.9) * 14 + Math.cos((y / h) * Math.PI * 8 + c) * 5;
+      ctx.lineTo(cx + sway, y);
+    }
+    ctx.stroke();
   }
 
+  // Dusty sunlit gravel/earth verge feathering at outer edges
+  const leftDust = ctx.createLinearGradient(0, 0, 54, 0);
+  leftDust.addColorStop(0, 'rgba(138,124,98,0.68)');
+  leftDust.addColorStop(0.65, 'rgba(126,115,94,0.22)');
+  leftDust.addColorStop(1, 'rgba(126,115,94,0)');
+  ctx.fillStyle = leftDust;
+  ctx.fillRect(0, 0, 54, h);
+
+  const rightDust = ctx.createLinearGradient(w - 54, 0, w, 0);
+  rightDust.addColorStop(0, 'rgba(126,115,94,0)');
+  rightDust.addColorStop(0.35, 'rgba(126,115,94,0.22)');
+  rightDust.addColorStop(1, 'rgba(138,124,98,0.68)');
+  ctx.fillStyle = rightDust;
+  ctx.fillRect(w - 54, 0, 54, h);
+
+  // Crisp slightly weathered white outer edge lines
+  ctx.fillStyle = 'rgba(241, 243, 246, 0.90)';
+  ctx.fillRect(46, 0, 16, h);
+  ctx.fillRect(w - 62, 0, 16, h);
+
+  // Crisp dashed white center divider line (exact highway cadence)
+  ctx.fillStyle = 'rgba(244, 246, 248, 0.92)';
+  for (let y = 44; y < h; y += 256) {
+    ctx.fillRect(w / 2 - 9, y, 18, 126);
+  }
+
+  // Subtle asphalt wear specks over painted lines so they feel truly painted on stone
+  ctx.fillStyle = 'rgba(92,98,108,0.32)';
+  for (let i = 0; i < 650; i++) {
+    const lx = i % 3 === 0 ? 46 + (i % 16) : i % 3 === 1 ? w - 62 + (i % 16) : w / 2 - 9 + (i % 18);
+    const ly = (i * 167) % h;
+    ctx.fillRect(lx, ly, 3, 2);
+  }
+
+  const map = new THREE.CanvasTexture(cColor);
+  map.wrapS = THREE.ClampToEdgeWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = maxAnisotropy;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  // 2. Bump Map (Linear DataTexture via Canvas — crisp mineral micro-relief)
+  const cBump = document.createElement('canvas');
+  cBump.width = 512;
+  cBump.height = 512;
+  const bCtx = cBump.getContext('2d')!;
+  bCtx.fillStyle = '#808080';
+  bCtx.fillRect(0, 0, 512, 512);
+  for (let i = 0; i < 28000; i++) {
+    const x = (i * 131 + ((i >> 5) * 41)) % 512;
+    const y = (i * 257 + ((i >> 4) * 67)) % 512;
+    const v = 90 + (i % 86);
+    bCtx.fillStyle = `rgb(${v},${v},${v})`;
+    bCtx.fillRect(x, y, 2, 2);
+  }
+  const bumpMap = new THREE.CanvasTexture(cBump);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+  bumpMap.anisotropy = maxAnisotropy;
+
+  // 3. Roughness Map (Linear — tire lanes slightly glossier under sunlit morning graze!)
+  const cRough = document.createElement('canvas');
+  cRough.width = 512;
+  cRough.height = 512;
+  const rCtx = cRough.getContext('2d')!;
+  rCtx.fillStyle = '#d4d4d4'; // ~0.83 base roughness
+  rCtx.fillRect(0, 0, 512, 512);
+
+  const drawSmoothLane = (cx: number, rw: number) => {
+    const g = rCtx.createLinearGradient(cx - rw, 0, cx + rw, 0);
+    g.addColorStop(0, 'rgba(130,130,130,0)');
+    g.addColorStop(0.5, 'rgba(140,140,140,0.68)'); // ~0.62 polished tire sheen
+    g.addColorStop(1, 'rgba(130,130,130,0)');
+    rCtx.fillStyle = g;
+    rCtx.fillRect(cx - rw, 0, rw * 2, 512);
+  };
+  drawSmoothLane(110, 38);
+  drawSmoothLane(182, 34);
+  drawSmoothLane(328, 34);
+  drawSmoothLane(400, 38);
+
+  const roughnessMap = new THREE.CanvasTexture(cRough);
+  roughnessMap.wrapS = THREE.ClampToEdgeWrapping;
+  roughnessMap.wrapT = THREE.RepeatWrapping;
+  roughnessMap.anisotropy = maxAnisotropy;
+
+  return { map, bumpMap, roughnessMap };
+}
+
+/**
+ * Procedural Lembang Tea-Plantation Terrace texture with sunlit green contour hedges
+ * and shaded furrow lines (gives the signature stepped terraced hillside look).
+ */
+function createTeaTerraceTexture(maxAnisotropy: number): {
+  map: THREE.CanvasTexture;
+  bumpMap: THREE.CanvasTexture;
+} {
+  const size = 512;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
+
+  // Rich highland tea-green base
+  ctx.fillStyle = '#4e7c36';
+  ctx.fillRect(0, 0, size, size);
+
+  // Horizontal contour tea-plantation rows (aligned along road direction = V axis -> strips along U!)
+  const rowCount = 8;
+  const rowW = size / rowCount;
+  for (let r = 0; r < rowCount; r++) {
+    const x0 = r * rowW;
+    const g = ctx.createLinearGradient(x0, 0, x0 + rowW, 0);
+    g.addColorStop(0.0, '#2c5025'); // shaded terrace furrow
+    g.addColorStop(0.18, '#3f6b2d');
+    g.addColorStop(0.45, '#64983f'); // sunlit bright leaf crown
+    g.addColorStop(0.75, '#76aa48'); // warm sunlit rim
+    g.addColorStop(0.92, '#477231');
+    g.addColorStop(1.0, '#2b4d24');
+    ctx.fillStyle = g;
+    ctx.fillRect(x0, 0, rowW + 1, size);
+  }
+
+  // Organic leafy canopy dapple across the tea hedges
+  for (let i = 0; i < 9000; i++) {
+    const x = (i * 157 + ((i >> 5) * 37)) % size;
+    const y = (i * 293 + ((i >> 4) * 61)) % size;
+    const bright = i % 3 === 0;
+    ctx.fillStyle = bright ? 'rgba(164, 206, 98, 0.22)' : 'rgba(28, 56, 22, 0.22)';
+    ctx.fillRect(x, y, 4, 4);
+  }
+
+  const map = new THREE.CanvasTexture(canvas);
+  map.wrapS = THREE.RepeatWrapping;
+  map.wrapT = THREE.RepeatWrapping;
+  map.anisotropy = maxAnisotropy;
+  map.colorSpace = THREE.SRGBColorSpace;
+
+  // Matching terraced height bump map
+  const bCan = document.createElement('canvas');
+  bCan.width = 256;
+  bCan.height = 256;
+  const bCtx = bCan.getContext('2d')!;
+  const bRowW = 256 / rowCount;
+  for (let r = 0; r < rowCount; r++) {
+    const x0 = r * bRowW;
+    const g = bCtx.createLinearGradient(x0, 0, x0 + bRowW, 0);
+    g.addColorStop(0.0, '#2a2a2a');
+    g.addColorStop(0.35, '#bdbdbd');
+    g.addColorStop(0.75, '#e8e8e8');
+    g.addColorStop(1.0, '#2a2a2a');
+    bCtx.fillStyle = g;
+    bCtx.fillRect(x0, 0, bRowW + 1, 256);
+  }
+  const bumpMap = new THREE.CanvasTexture(bCan);
+  bumpMap.wrapS = THREE.RepeatWrapping;
+  bumpMap.wrapT = THREE.RepeatWrapping;
+
+  return { map, bumpMap };
+}
+
+/**
+ * Indonesian mountain road delineator post texture (clean white post with black & yellow band).
+ */
+function createDelineatorTexture(): THREE.CanvasTexture {
+  const canvas = document.createElement('canvas');
+  canvas.width = 128;
+  canvas.height = 256;
+  const ctx = canvas.getContext('2d')!;
+
+  ctx.fillStyle = '#f2f0ea';
+  ctx.fillRect(0, 0, 128, 256);
+
+  // Upper black warning collar
+  ctx.fillStyle = '#1b1d22';
+  ctx.fillRect(0, 26, 128, 66);
+
+  // High-visibility amber/yellow reflective rectangle inside black band
+  ctx.fillStyle = '#facc15';
+  ctx.fillRect(24, 40, 80, 38);
+
+  // Subtle base dirt weathering
+  const dirt = ctx.createLinearGradient(0, 200, 0, 256);
+  dirt.addColorStop(0, 'rgba(96,82,62,0)');
+  dirt.addColorStop(1, 'rgba(96,82,62,0.45)');
+  ctx.fillStyle = dirt;
+  ctx.fillRect(0, 200, 128, 56);
+
   const tex = new THREE.CanvasTexture(canvas);
-  tex.wrapS = THREE.ClampToEdgeWrapping;
-  tex.wrapT = THREE.RepeatWrapping;
-  tex.anisotropy = 8;
   tex.colorSpace = THREE.SRGBColorSpace;
   return tex;
 }
 
-function createChevronGeometry(): THREE.BufferGeometry {
-  // Sleek glowing directional chevron pointing along +Z local forward!
-  const shape = new THREE.Shape();
-  shape.moveTo(0, 1.05);
-  shape.lineTo(0.92, -0.25);
-  shape.lineTo(0.58, -0.48);
-  shape.lineTo(0, 0.34);
-  shape.lineTo(-0.58, -0.48);
-  shape.lineTo(-0.92, -0.25);
-  shape.closePath();
+/**
+ * Glowing holographic road navigation chevron texture (matching mockup's crisp luminous arrow).
+ */
+function createHolographicChevronTexture(): THREE.CanvasTexture {
+  const size = 256;
+  const canvas = document.createElement('canvas');
+  canvas.width = size;
+  canvas.height = size;
+  const ctx = canvas.getContext('2d')!;
 
-  const geo = new THREE.ShapeGeometry(shape);
-  // Rotate +PI/2 around X: (x, y, 0) -> (x, 0, +y) so tip (0, +1.05, 0) points strictly along +Z forward!
-  geo.rotateX(Math.PI / 2);
-  return geo;
+  ctx.clearRect(0, 0, size, size);
+
+  const traceChevron = () => {
+    ctx.beginPath();
+    ctx.moveTo(128, 30); // tip pointing toward +V (forward)
+    ctx.lineTo(222, 168);
+    ctx.lineTo(184, 198);
+    ctx.lineTo(128, 114);
+    ctx.lineTo(72, 198);
+    ctx.lineTo(34, 168);
+    ctx.closePath();
+  };
+
+  // Outer soft luminous halo
+  ctx.save();
+  ctx.shadowColor = '#7dd3fc';
+  ctx.shadowBlur = 22;
+  traceChevron();
+  ctx.fillStyle = 'rgba(186, 230, 253, 0.36)';
+  ctx.fill();
+  ctx.lineWidth = 9;
+  ctx.strokeStyle = 'rgba(224, 242, 254, 0.95)';
+  ctx.stroke();
+  ctx.restore();
+
+  // Crisp inner bright rim
+  traceChevron();
+  ctx.lineWidth = 3;
+  ctx.strokeStyle = '#ffffff';
+  ctx.stroke();
+
+  const tex = new THREE.CanvasTexture(canvas);
+  tex.colorSpace = THREE.SRGBColorSpace;
+  return tex;
 }
 
 /** Deterministic smooth mountain terrain height perturbation */
 function terrainWave(x: number, z: number): number {
   return (
-    Math.sin(x * 0.022 + z * 0.017) * 5.2 +
-    Math.cos(x * 0.048 - z * 0.039) * 2.4 +
-    Math.sin(x * 0.11 + z * 0.09) * 0.9
+    Math.sin(x * 0.02 + z * 0.016) * 4.8 +
+    Math.cos(x * 0.045 - z * 0.036) * 2.2 +
+    Math.sin(x * 0.1 + z * 0.085) * 0.85
   );
 }
 
+/** Sharp craggy noise for the stylized faceted right-side rock cliff */
+function rockFacetNoise(dist: number, rowIdx: number): number {
+  const s1 = Math.sin(dist * 0.27 + rowIdx * 2.1);
+  const s2 = Math.cos(dist * 0.61 - rowIdx * 3.7) * 0.55;
+  const s3 = Math.sin(dist * 1.13 + rowIdx * 1.3) * 0.28;
+  return (s1 + s2 + s3) * 0.58;
+}
+
 /**
- * Build the 3D asphalt road ribbon, wide terraced mountain hillside embankments,
- * highway steel guardrails, roadside delineator posts, subtle luminous gradient curbs,
- * and dynamic forward-pointing gradient chevron indicators.
+ * Build the upgraded Bandung–Lembang highland 3D road world:
+ * - Sunlit weathered mountain asphalt (albedo + bump + roughness maps)
+ * - 3D sculpted corrugated W-beam metallic highway guardrail + steel posts
+ * - Stylized faceted sandstone/ochre rock-cut cliff embankment on right shoulder
+ * - Lush terraced Lembang tea-plantation hills descending into left valley & crowning right slope
+ * - Indonesian white-black-yellow roadside delineator posts
+ * - Glowing holographic navigation chevrons smoothly fading ahead of the cyclist
  */
-export function buildRoad3DVisual(route: Route): Road3DVisual {
+export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual {
   const group = new THREE.Group();
   const roadPoints = buildRoad3DPoints(route, 1.25);
   const totalDistanceM =
@@ -124,9 +367,9 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
 
   const sampleFrame = (distM: number) => sampleRoadFrameAtDistance(roadPoints, distM, loopable);
 
-  const stepM = Math.max(7, Math.min(12, totalDistanceM / 780));
+  const stepM = Math.max(5.5, Math.min(9.5, totalDistanceM / 920));
   const sampleCount = Math.max(2, Math.ceil(totalDistanceM / stepM) + 1);
-  const roadHalfW = 3.8;
+  const roadHalfW = 3.85;
 
   // 1. Asphalt Road Ribbon
   const roadPositions: number[] = [];
@@ -134,17 +377,18 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   const roadUvs: number[] = [];
   const roadIndices: number[] = [];
 
-  // 2. Wide Continuous Sculpted Mountain Terrain Skirt (12 columns per cross-section: 6 left, 6 right)
+  // 2. Terraced Tea-Plantation Hillside Skirt (left valley + upper right hills)
   const bankPositions: number[] = [];
   const bankColors: number[] = [];
+  const bankUvs: number[] = [];
   const bankIndices: number[] = [];
 
-  // 3. Subtle Luminous Gradient Edge Curbs (left & right)
-  const stripPositions: number[] = [];
-  const stripColors: number[] = [];
-  const stripIndices: number[] = [];
+  // 3. Dedicated Stylized Faceted Sandstone/Ochre Rock-Cut Cliff (right embankment)
+  const cliffPositions: number[] = [];
+  const cliffColors: number[] = [];
+  const cliffIndices: number[] = [];
 
-  // 4. Metallic Highway Guardrail Ribbon along left (valley) side on scenic climbs
+  // 4. Sculpted 3D Corrugated W-Beam Metallic Guardrail (6 profile vertices per step!)
   const railPositions: number[] = [];
   const railIndices: number[] = [];
   const railPostTransforms: THREE.Matrix4[] = [];
@@ -153,57 +397,61 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
 
   const tmpColor = new THREE.Color();
 
-  // Left (valley/terraced) and Right (rock-cut hillside/tea-terrace) cross-section profile
-  // Each station: [offsetFromRoadEdgeM, baseDyM, colorRole]
-  // colorRole: 0=dirt/rock, 1=vergeGrass, 2=sunlitTerrace, 3=deepValleyGreen, 4=farHazeSlope
+  // Left valley terraced slope stations: [extraOffFromRoadEdgeM, baseDyM, colorRole]
   const leftStations: Array<[number, number, number]> = [
-    [110, -28, 4],
-    [56, -15, 3],
-    [26, -7.2, 2],
-    [10.5, -2.5, 2],
-    [2.8, -0.35, 1],
-    [0.0, -0.05, 1],
+    [130, -34, 4],
+    [70, -19, 3],
+    [34, -9.5, 2],
+    [14, -3.6, 2],
+    [3.2, -0.45, 1],
+    [0.0, -0.04, 1],
   ];
+  // Right hillside stations (rising behind & seamlessly continuing above the rock cliff)
   const rightStations: Array<[number, number, number]> = [
-    [0.0, -0.05, 1],
-    [2.4, 0.35, 0],
-    [8.2, 4.4, 0], // Warm Bandung-Lembang rocky/earth hillside cut!
-    [22, 8.8, 2], // Sunlit terraced green slope / tea-plantation ridge
-    [52, 16.5, 3],
-    [110, 26, 4],
+    [0.0, -0.04, 1],
+    [2.6, 0.12, 1], // grass verge in front of rock cliff
+    [9.5, 4.9, 2], // lush tea-terrace crown right atop the rock cut!
+    [26, 10.6, 2],
+    [60, 19.5, 3],
+    [130, 32, 4],
   ];
-  const colsPerRow = leftStations.length + rightStations.length; // 12 vertices per row
+  const colsPerRow = leftStations.length + rightStations.length;
 
-  const pickStationColor = (role: number, eleM: number, waveVal: number, side: number) => {
-    if (role === 0) {
-      // Warm earthy terracotta/ochre hillside cut (like mockup right slope!)
-      return waveVal > 0 ? 0x8a6d49 : 0x735b3d;
-    }
-    if (role === 1) {
-      return 0x4d7438; // lush roadside grass verge
-    }
-    if (role === 2) {
-      // Sunlit terraced tea-plantation & grass stripes
-      const terraceBand = Math.sin(waveVal * 1.9 + side) > 0;
-      return eleM > 1020
-        ? terraceBand
-          ? 0x4b7d39
-          : 0x3b6931
-        : terraceBand
-          ? 0x5c8c3d
-          : 0x467634;
-    }
-    if (role === 3) {
-      return eleM > 1020 ? 0x2f5a32 : 0x396936;
-    }
-    return 0x2e5438; // distant hillside blending into atmospheric mist
+  // Rock-cut cliff cross-section stations along right side: [extraOffM, heightM, shadeIdx]
+  const cliffProfile: Array<[number, number, number]> = [
+    [2.1, -0.15, 0], // base embedded into grass verge
+    [3.4, 1.35, 1],
+    [5.1, 2.85, 2],
+    [7.2, 4.35, 1],
+    [9.4, 5.15, 3], // grassy lip tucking under upper tea-terrace slope
+  ];
+  const cliffCols = cliffProfile.length;
+  const cliffPalette = [0x6e5335, 0x8f6e47, 0xa88456, 0x567835];
+
+  // 3D W-Beam Guardrail cross-section: [lateralShiftFromRailCenterM, heightAboveRoadM]
+  // Creates a realistic corrugated double-ribbed steel highway rail!
+  const wBeamProfile: Array<[number, number]> = [
+    [-0.08, 0.84], // top back lip
+    [0.07, 0.81], // upper front rib crest
+    [-0.02, 0.69], // center concave valley
+    [0.08, 0.57], // lower front rib crest
+    [-0.08, 0.52], // bottom back flange
+  ];
+  const railCols = wBeamProfile.length;
+
+  const pickTerraceTint = (role: number, eleM: number) => {
+    if (role === 1) return 0xb4ca96; // sunlit roadside verge grass
+    if (role === 2) return eleM > 980 ? 0xd0e2a8 : 0xdce8b2; // bright sunlit Lembang tea terraces
+    if (role === 3) return 0x9ab892; // mid lush slope
+    return 0x7ea294; // distant mist-tinted valley slope
   };
 
   for (let i = 0; i < sampleCount; i++) {
     const dist = Math.min(totalDistanceM, i * stepM);
     const f = sampleFrame(dist);
+    const hillFactor = f.elevationM > 800 ? 1.0 : 0.62;
 
-    // Asphalt vertices
+    // 1. Asphalt Road vertices
     const lx = f.position.x - f.right.x * roadHalfW;
     const ly = f.position.y - f.right.y * roadHalfW;
     const lz = f.position.z - f.right.z * roadHalfW;
@@ -213,74 +461,88 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
 
     roadPositions.push(lx, ly, lz, rx, ry, rz);
     roadNormals.push(f.up.x, f.up.y, f.up.z, f.up.x, f.up.y, f.up.z);
-    const vCoord = dist / 16;
+    const vCoord = dist / 15.5;
     roadUvs.push(0, vCoord, 1, vCoord);
 
-    // Left terrain skirt (6 vertices from outer left to road left edge)
+    // 2. Left & Right Terraced Tea-Plantation Hills
     for (const [extraOff, baseDy, role] of leftStations) {
       const totalOff = roadHalfW + extraOff;
       const px = f.position.x - f.right.x * totalOff;
       const pz = f.position.z - f.right.z * totalOff;
       const w = terrainWave(px, pz);
-      const waveAmp = Math.min(1, extraOff / 24);
+      const waveAmp = Math.min(1, extraOff / 26);
       const py = f.position.y + baseDy + w * waveAmp;
       bankPositions.push(px, py, pz);
-      tmpColor.setHex(pickStationColor(role, f.elevationM, w, -1));
+      tmpColor.setHex(pickTerraceTint(role, f.elevationM));
       bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+      bankUvs.push(-extraOff / 18, dist / 34);
     }
 
-    // Right terrain skirt (6 vertices from road right edge to outer right hillside)
     for (const [extraOff, baseDy, role] of rightStations) {
       const totalOff = roadHalfW + extraOff;
       const px = f.position.x + f.right.x * totalOff;
       const pz = f.position.z + f.right.z * totalOff;
       const w = terrainWave(px, pz);
-      const waveAmp = Math.min(1, extraOff / 20);
-      // Keep lower urban Bandung flatter, and elevate scenic Setiabudi/Lembang hills
-      const hillFactor = f.elevationM > 820 ? 1.0 : 0.45;
+      const waveAmp = Math.min(1, extraOff / 24);
       const py = f.position.y + baseDy * hillFactor + w * waveAmp;
       bankPositions.push(px, py, pz);
-      tmpColor.setHex(pickStationColor(role, f.elevationM, w, 1));
+      tmpColor.setHex(pickTerraceTint(role, f.elevationM));
       bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+      bankUvs.push(extraOff / 18, dist / 34);
     }
 
-    // Sleek luminous gradient guide strips along outer road curbs
-    tmpColor.setHex(interpolateGradientHex(f.gradePct));
-    const stripIn = roadHalfW - 0.02;
-    const stripOut = roadHalfW + 0.18;
-    const sy = f.position.y + 0.035;
-    stripPositions.push(
-      f.position.x - f.right.x * stripOut, sy, f.position.z - f.right.z * stripOut,
-      f.position.x - f.right.x * stripIn, sy, f.position.z - f.right.z * stripIn,
-      f.position.x + f.right.x * stripIn, sy, f.position.z + f.right.z * stripIn,
-      f.position.x + f.right.x * stripOut, sy, f.position.z + f.right.z * stripOut,
+    // 3. Faceted Sandstone/Ochre Rock-Cut Cliff along Right Shoulder
+    for (let c = 0; c < cliffCols; c++) {
+      const [baseOff, baseH, shadeIdx] = cliffProfile[c];
+      const crag = c === 0 || c === cliffCols - 1 ? 0 : rockFacetNoise(dist, c);
+      const off = roadHalfW + baseOff + crag * 0.85;
+      const h = baseH * hillFactor + Math.abs(crag) * 0.42;
+      const cx = f.position.x + f.right.x * off;
+      const cz = f.position.z + f.right.z * off;
+      const cy = f.position.y + h;
+      cliffPositions.push(cx, cy, cz);
+
+      const baseHex = cliffPalette[shadeIdx];
+      tmpColor.setHex(baseHex);
+      // Subtle per-facet sunlit ochre variation
+      const brightDelta = crag * 0.08;
+      cliffColors.push(
+        Math.min(1, Math.max(0, tmpColor.r + brightDelta)),
+        Math.min(1, Math.max(0, tmpColor.g + brightDelta * 0.85)),
+        Math.min(1, Math.max(0, tmpColor.b + brightDelta * 0.6)),
+      );
+    }
+
+    // 4. Sculpted 3D Corrugated W-Beam Guardrail on Left Valley Shoulder
+    const railOff = roadHalfW + 0.62;
+    const grBaseX = f.position.x - f.right.x * railOff;
+    const grBaseZ = f.position.z - f.right.z * railOff;
+    for (const [latShift, yOff] of wBeamProfile) {
+      // +latShift pushes beam face toward road (+f.right)
+      railPositions.push(
+        grBaseX + f.right.x * latShift,
+        f.position.y + yOff,
+        grBaseZ + f.right.z * latShift,
+      );
+    }
+
+    // Galvanized Steel Guardrail Support Posts
+    dummy.position.set(
+      grBaseX - f.right.x * 0.12,
+      f.position.y + 0.42,
+      grBaseZ - f.right.z * 0.12,
     );
-    for (let k = 0; k < 4; k++) {
-      stripColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
-    }
+    dummy.rotation.set(0, Math.atan2(f.tangent.x, f.tangent.z), 0);
+    dummy.scale.set(1, 1, 1);
+    dummy.updateMatrix();
+    railPostTransforms.push(dummy.matrix.clone());
 
-    // Highway W-beam steel guardrail on left valley shoulder (offset = roadHalfW + 0.65m)
-    const railOff = roadHalfW + 0.68;
-    const grx = f.position.x - f.right.x * railOff;
-    const grz = f.position.z - f.right.z * railOff;
-    railPositions.push(
-      grx, f.position.y + 0.48, grz,
-      grx, f.position.y + 0.80, grz,
-    );
-    if (i % 1 === 0) {
-      dummy.position.set(grx, f.position.y + 0.40, grz);
-      dummy.rotation.set(0, Math.atan2(f.tangent.x, f.tangent.z), 0);
-      dummy.scale.set(1, 1, 1);
-      dummy.updateMatrix();
-      railPostTransforms.push(dummy.matrix.clone());
-    }
-
-    // White/yellow roadside reflector bollards on right shoulder every ~25m
-    if (i % 3 === 0) {
-      const bOff = roadHalfW + 0.9;
+    // Indonesian White/Black/Yellow Delineator Bollards on Right Shoulder every ~22m
+    if (i % 3 === 1) {
+      const bOff = roadHalfW + 1.05;
       dummy.position.set(
         f.position.x + f.right.x * bOff,
-        f.position.y + 0.42,
+        f.position.y + 0.46,
         f.position.z + f.right.z * bOff,
       );
       dummy.rotation.set(0, Math.atan2(f.tangent.x, f.tangent.z), 0);
@@ -290,10 +552,11 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
     }
 
     if (i < sampleCount - 1) {
+      // Road triangles
       const r0 = i * 2;
       roadIndices.push(r0, r0 + 1, r0 + 2, r0 + 1, r0 + 3, r0 + 2);
 
-      // Terrain strips across left (0..4) and right (6..10)
+      // Terrain strips
       const row0 = i * colsPerRow;
       const row1 = (i + 1) * colsPerRow;
       for (let c = 0; c < leftStations.length - 1; c++) {
@@ -306,20 +569,24 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
         bankIndices.push(a, a + 1, b, a + 1, b + 1, b);
       }
 
-      // Gradient strips
-      const s0 = i * 4;
-      const s1 = (i + 1) * 4;
-      stripIndices.push(s0, s0 + 1, s1, s0 + 1, s1 + 1, s1);
-      stripIndices.push(s0 + 2, s0 + 3, s1 + 2, s0 + 3, s1 + 3, s1 + 2);
+      // Faceted Cliff triangles
+      const c0 = i * cliffCols;
+      const c1 = (i + 1) * cliffCols;
+      for (let c = 0; c < cliffCols - 1; c++) {
+        cliffIndices.push(c0 + c, c0 + c + 1, c1 + c, c0 + c + 1, c1 + c + 1, c1 + c);
+      }
 
-      // Guardrail ribbon
-      const g0 = i * 2;
-      const g1 = (i + 1) * 2;
-      railIndices.push(g0, g0 + 1, g1, g0 + 1, g1 + 1, g1);
+      // 3D W-Beam Guardrail triangles
+      const g0 = i * railCols;
+      const g1 = (i + 1) * railCols;
+      for (let c = 0; c < railCols - 1; c++) {
+        railIndices.push(g0 + c, g0 + c + 1, g1 + c, g0 + c + 1, g1 + c + 1, g1 + c);
+      }
     }
   }
 
-  const asphaltTex = createAsphaltTexture();
+  // Asphalt Road Mesh (PBR with Bump & Roughness Maps)
+  const asphalt = createAsphaltTextures(maxAnisotropy);
   const roadGeo = new THREE.BufferGeometry();
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPositions, 3));
   roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roadNormals, 3));
@@ -327,20 +594,29 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   roadGeo.setIndex(roadIndices);
 
   const roadMat = new THREE.MeshStandardMaterial({
-    map: asphaltTex,
-    roughness: 0.85,
-    metalness: 0.05,
+    map: asphalt.map,
+    bumpMap: asphalt.bumpMap,
+    bumpScale: 0.035,
+    roughnessMap: asphalt.roughnessMap,
+    roughness: 0.92,
+    metalness: 0.06,
   });
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
   group.add(roadMesh);
 
+  // Terraced Tea-Plantation Hillside Mesh
+  const teaTex = createTeaTerraceTexture(maxAnisotropy);
   const bankGeo = new THREE.BufferGeometry();
   bankGeo.setAttribute('position', new THREE.Float32BufferAttribute(bankPositions, 3));
   bankGeo.setAttribute('color', new THREE.Float32BufferAttribute(bankColors, 3));
+  bankGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bankUvs, 2));
   bankGeo.setIndex(bankIndices);
   bankGeo.computeVertexNormals();
   const bankMat = new THREE.MeshStandardMaterial({
+    map: teaTex.map,
+    bumpMap: teaTex.bumpMap,
+    bumpScale: 0.25,
     vertexColors: true,
     roughness: 0.92,
     metalness: 0.0,
@@ -350,81 +626,85 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   bankMesh.receiveShadow = true;
   group.add(bankMesh);
 
-  const stripGeo = new THREE.BufferGeometry();
-  stripGeo.setAttribute('position', new THREE.Float32BufferAttribute(stripPositions, 3));
-  stripGeo.setAttribute('color', new THREE.Float32BufferAttribute(stripColors, 3));
-  stripGeo.setIndex(stripIndices);
-  const stripMat = new THREE.MeshBasicMaterial({
+  // Stylized Faceted Rock-Cut Cliff Mesh (flatShading: true for painterly geological planes!)
+  const cliffGeo = new THREE.BufferGeometry();
+  cliffGeo.setAttribute('position', new THREE.Float32BufferAttribute(cliffPositions, 3));
+  cliffGeo.setAttribute('color', new THREE.Float32BufferAttribute(cliffColors, 3));
+  cliffGeo.setIndex(cliffIndices);
+  cliffGeo.computeVertexNormals();
+  const cliffMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
-    transparent: true,
-    opacity: 0.56,
+    flatShading: true,
+    roughness: 0.94,
+    metalness: 0.02,
     side: THREE.DoubleSide,
-    polygonOffset: true,
-    polygonOffsetFactor: -1,
-    polygonOffsetUnits: -1,
   });
-  group.add(new THREE.Mesh(stripGeo, stripMat));
+  const cliffMesh = new THREE.Mesh(cliffGeo, cliffMat);
+  cliffMesh.receiveShadow = true;
+  cliffMesh.castShadow = true;
+  group.add(cliffMesh);
 
-  // Guardrail Beam + Galvanized Posts
+  // 3D Corrugated Metallic W-Beam Guardrail + Steel I-Beam Posts
   const railGeo = new THREE.BufferGeometry();
   railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
   railGeo.setIndex(railIndices);
   railGeo.computeVertexNormals();
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0xa4adb8,
-    roughness: 0.36,
+    color: 0xb7c0cb,
+    roughness: 0.34,
     metalness: 0.72,
     side: THREE.DoubleSide,
   });
   const railMesh = new THREE.Mesh(railGeo, railMat);
   railMesh.castShadow = true;
+  railMesh.receiveShadow = true;
   group.add(railMesh);
 
-  const postGeo = new THREE.BoxGeometry(0.11, 0.86, 0.11);
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x64707d, roughness: 0.45, metalness: 0.65 });
+  const postGeo = new THREE.BoxGeometry(0.11, 0.92, 0.13);
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x6f7a87, roughness: 0.44, metalness: 0.64 });
   if (railPostTransforms.length > 0) {
     const postInst = new THREE.InstancedMesh(postGeo, postMat, railPostTransforms.length);
     railPostTransforms.forEach((m, idx) => postInst.setMatrixAt(idx, m));
     postInst.instanceMatrix.needsUpdate = true;
     postInst.frustumCulled = false;
+    postInst.castShadow = true;
     group.add(postInst);
   }
 
-  // Roadside Delineator Bollards (white body + warm amber reflector cap)
-  const bollardGeo = new THREE.BoxGeometry(0.14, 0.84, 0.09);
-  const bollardMat = new THREE.MeshStandardMaterial({ color: 0xefede8, roughness: 0.55 });
-  const reflectorGeo = new THREE.BoxGeometry(0.15, 0.22, 0.10);
-  const reflectorMat = new THREE.MeshStandardMaterial({
-    color: 0xf59e0b,
-    emissive: 0x78350f,
-    emissiveIntensity: 0.28,
-    roughness: 0.32,
+  // Authentic Indonesian Roadside Delineator Posts (white + black/yellow stripe)
+  const delineatorTex = createDelineatorTexture();
+  const bollardGeo = new THREE.BoxGeometry(0.15, 0.96, 0.09);
+  const bollardMat = new THREE.MeshStandardMaterial({
+    map: delineatorTex,
+    roughness: 0.48,
+    metalness: 0.08,
   });
   if (bollardTransforms.length > 0) {
     const bInst = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardTransforms.length);
-    const rInst = new THREE.InstancedMesh(reflectorGeo, reflectorMat, bollardTransforms.length);
-    const offsetM = new THREE.Matrix4().makeTranslation(0, 0.22, 0);
-    bollardTransforms.forEach((m, idx) => {
-      bInst.setMatrixAt(idx, m);
-      rInst.setMatrixAt(idx, m.clone().multiply(offsetM));
-    });
+    bollardTransforms.forEach((m, idx) => bInst.setMatrixAt(idx, m));
     bInst.instanceMatrix.needsUpdate = true;
-    rInst.instanceMatrix.needsUpdate = true;
     bInst.frustumCulled = false;
-    rInst.frustumCulled = false;
-    group.add(bInst, rInst);
+    bInst.castShadow = true;
+    group.add(bInst);
   }
 
-  // 5. Smoothly Fading Forward Gradient Chevrons (zero pop at wrap boundary)
-  const chevronGeo = createChevronGeometry();
+  // 5. Holographic Glowing Navigation Chevrons (matching mockup's crisp floating arrow ahead of bike!)
+  const chevronTex = createHolographicChevronTexture();
+  const chevronGeo = new THREE.PlaneGeometry(1.55, 1.55);
+  // Rotate so plane lies flat on road and texture top (-Y canvas -> +V) points along +Z forward
+  chevronGeo.rotateX(-Math.PI / 2);
+  chevronGeo.rotateY(Math.PI);
+
   const chevronMeshes: THREE.Mesh[] = [];
   const chevronMats: THREE.MeshBasicMaterial[] = [];
 
-  for (let i = 0; i < 6; i++) {
+  for (let i = 0; i < 4; i++) {
     const mat = new THREE.MeshBasicMaterial({
-      color: 0x34d399,
+      map: chevronTex,
+      color: 0x7dd3fc,
       transparent: true,
-      opacity: 0.5,
+      opacity: 0.85,
+      blending: THREE.AdditiveBlending,
       side: THREE.DoubleSide,
       depthWrite: false,
       polygonOffset: true,
@@ -441,6 +721,8 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   const vX = new THREE.Vector3();
   const vY = new THREE.Vector3();
   const vZ = new THREE.Vector3();
+  const cyanTint = new THREE.Color(0x67e8f9);
+  const gradTint = new THREE.Color();
 
   const smoothstep = (edge0: number, edge1: number, x: number) => {
     const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
@@ -448,12 +730,12 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   };
 
   const updateChevrons = (riderDistanceM: number, timeSec: number) => {
-    const spacingM = 8.0;
+    const spacingM = 11.5;
     const totalSpanM = chevronMeshes.length * spacingM;
-    const flowOffset = (timeSec * 2.8) % spacingM;
+    const flowOffset = (timeSec * 3.0) % spacingM;
 
     for (let i = 0; i < chevronMeshes.length; i++) {
-      const aheadM = 2.6 + i * spacingM + flowOffset;
+      const aheadM = 2.4 + i * spacingM + flowOffset;
       const sampleD = riderDistanceM + aheadM;
       const mesh = chevronMeshes[i];
 
@@ -464,10 +746,11 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
 
       mesh.visible = true;
       const f = sampleFrame(sampleD);
+      // Positioned slightly right-of-center ahead of cyclist (matching mockup framing)
       mesh.position.set(
-        f.position.x + f.right.x * 1.32 + f.up.x * 0.045,
-        f.position.y + f.right.y * 1.32 + f.up.y * 0.045,
-        f.position.z + f.right.z * 1.32 + f.up.z * 0.045,
+        f.position.x + f.right.x * 0.85 + f.up.x * 0.045,
+        f.position.y + f.right.y * 0.85 + f.up.y * 0.045,
+        f.position.z + f.right.z * 0.85 + f.up.z * 0.045,
       );
 
       const basis = computeRightHandedForwardBasis(f);
@@ -477,33 +760,41 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
       mBasis.makeBasis(vX, vY, vZ);
       mesh.quaternion.setFromRotationMatrix(mBasis);
 
-      const colorHex = interpolateGradientHex(f.gradePct);
+      // Luminous cyan glow on flat/moderate roads, blending warmly toward amber/coral on steep climbs > 6%
       const mat = chevronMats[i];
-      mat.color.setHex(colorHex);
+      if (f.gradePct > 6.5) {
+        gradTint.setHex(interpolateGradientHex(f.gradePct));
+        mat.color.copy(cyanTint).lerp(gradTint, Math.min(0.75, (f.gradePct - 6.5) / 6));
+      } else {
+        mat.color.copy(cyanTint);
+      }
 
-      // Continuous fade-in near rider and fade-out at far horizon so modulo wrap is completely invisible
-      const fadeIn = smoothstep(2.6, 8.8, aheadM);
-      const fadeOut = 1 - smoothstep(totalSpanM - 10, totalSpanM + 2.6, aheadM);
-      mat.opacity = fadeIn * fadeOut * 0.56;
+      const fadeIn = smoothstep(2.4, 6.2, aheadM);
+      const fadeOut = 1 - smoothstep(totalSpanM - 12, totalSpanM + 2.4, aheadM);
+      mat.opacity = fadeIn * fadeOut * 0.88;
     }
   };
 
   const dispose = () => {
-    asphaltTex.dispose();
+    asphalt.map.dispose();
+    asphalt.bumpMap.dispose();
+    asphalt.roughnessMap.dispose();
+    teaTex.map.dispose();
+    teaTex.bumpMap.dispose();
+    delineatorTex.dispose();
+    chevronTex.dispose();
     roadGeo.dispose();
     roadMat.dispose();
     bankGeo.dispose();
     bankMat.dispose();
-    stripGeo.dispose();
-    stripMat.dispose();
+    cliffGeo.dispose();
+    cliffMat.dispose();
     railGeo.dispose();
     railMat.dispose();
     postGeo.dispose();
     postMat.dispose();
     bollardGeo.dispose();
     bollardMat.dispose();
-    reflectorGeo.dispose();
-    reflectorMat.dispose();
     chevronGeo.dispose();
     chevronMats.forEach((m) => m.dispose());
   };

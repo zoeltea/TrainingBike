@@ -80,10 +80,15 @@ interface ImmersiveCockpit3DProps {
 }
 
 const CAMERA_OPTIONS: Array<{ id: CameraAngleMode; label: string; keyHint: string }> = [
-  { id: 'chase', label: 'Chase', keyHint: '1' },
-  { id: 'aero', label: 'Aero', keyHint: '2' },
-  { id: 'side', label: 'Side', keyHint: '3' },
-  { id: 'pov', label: 'POV', keyHint: '4' },
+  { id: 'center', label: 'Center', keyHint: '1' },
+  { id: 'high', label: 'High', keyHint: '2' },
+  { id: 'chase', label: 'Chase', keyHint: '3' },
+  { id: 'aero', label: 'Aero', keyHint: '4' },
+  { id: 'low', label: 'Low', keyHint: '5' },
+  { id: 'side', label: 'Side', keyHint: '6' },
+  { id: 'front', label: 'Front', keyHint: '7' },
+  { id: 'pov', label: 'POV', keyHint: '8' },
+  { id: 'drone', label: 'Drone', keyHint: '9' },
 ];
 
 export function ImmersiveCockpit3D({
@@ -193,7 +198,7 @@ export function ImmersiveCockpit3D({
     };
   }, [isFullscreen]);
 
-  // Keyboard shortcuts: 1-4 cameras, F fullscreen, ESC exit fullscreen, H toggle HUD, Arrow keys for junctions
+  // Keyboard shortcuts: 1-9 cameras, F fullscreen, ESC exit fullscreen, H toggle HUD, Arrow keys for junctions
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
       if (
@@ -211,10 +216,15 @@ export function ImmersiveCockpit3D({
         toggleFullscreen();
         return;
       }
-      if (e.key === '1') onChangeCamera('chase');
-      else if (e.key === '2') onChangeCamera('aero');
-      else if (e.key === '3') onChangeCamera('side');
-      else if (e.key === '4') onChangeCamera('pov');
+      if (e.key === '1') onChangeCamera('center');
+      else if (e.key === '2') onChangeCamera('high');
+      else if (e.key === '3') onChangeCamera('chase');
+      else if (e.key === '4') onChangeCamera('aero');
+      else if (e.key === '5') onChangeCamera('low');
+      else if (e.key === '6') onChangeCamera('side');
+      else if (e.key === '7') onChangeCamera('front');
+      else if (e.key === '8') onChangeCamera('pov');
+      else if (e.key === '9') onChangeCamera('drone');
       else if (e.key === 'h' || e.key === 'H') setHudVisible((v) => !v);
       else if (showJunctions) {
         if (e.key === 'ArrowLeft') {

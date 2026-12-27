@@ -9,77 +9,110 @@ export interface Environment3D {
   dispose: () => void;
 }
 
+/**
+ * High-resolution procedural Bandung–Lembang highland sky dome (1024x512)
+ * with warm golden-cream morning horizon glow, atmospheric scattering, and soft sunlit clouds.
+ */
 function createSkyDomeTexture(timeOfDay: WorldTimeOfDay): THREE.CanvasTexture {
   const canvas = document.createElement('canvas');
-  canvas.width = 512;
-  canvas.height = 256;
+  canvas.width = 1024;
+  canvas.height = 512;
   const ctx = canvas.getContext('2d')!;
 
-  const grad = ctx.createLinearGradient(0, 0, 0, 256);
+  const grad = ctx.createLinearGradient(0, 0, 0, 512);
   if (timeOfDay === 'sunset') {
-    grad.addColorStop(0.0, '#1e1b4b');
-    grad.addColorStop(0.28, '#4c1d59');
-    grad.addColorStop(0.45, '#be4b5a');
-    grad.addColorStop(0.54, '#f59e56');
-    grad.addColorStop(0.62, '#fed7aa');
-    grad.addColorStop(1.0, '#2c2233');
+    grad.addColorStop(0.0, '#1a1b44');
+    grad.addColorStop(0.24, '#4c225a');
+    grad.addColorStop(0.42, '#be505a');
+    grad.addColorStop(0.51, '#f59e56');
+    grad.addColorStop(0.58, '#fde0b6');
+    grad.addColorStop(0.68, '#8a5964');
+    grad.addColorStop(1.0, '#292030');
   } else if (timeOfDay === 'night') {
     grad.addColorStop(0.0, '#020617');
-    grad.addColorStop(0.35, '#0b1429');
-    grad.addColorStop(0.52, '#13223d');
-    grad.addColorStop(0.64, '#0c1628');
+    grad.addColorStop(0.32, '#0a1328');
+    grad.addColorStop(0.5, '#132340');
+    grad.addColorStop(0.62, '#0b1526');
     grad.addColorStop(1.0, '#050914');
   } else {
-    // Crisp golden-mist Bandung/Lembang highland morning sky (matches mockup!)
-    grad.addColorStop(0.0, '#5a9fd4');
-    grad.addColorStop(0.25, '#8ec2e6');
-    grad.addColorStop(0.44, '#cde3f0');
-    grad.addColorStop(0.53, '#f3ebd8');
-    grad.addColorStop(0.60, '#e2e8e4');
-    grad.addColorStop(1.0, '#3a5f42');
+    // Golden-mist Bandung–Lembang highland morning sky (matches mockup_3d_cyclist.jpg)
+    grad.addColorStop(0.0, '#4f8ec4');
+    grad.addColorStop(0.2, '#7db4da');
+    grad.addColorStop(0.36, '#b7d6e8');
+    grad.addColorStop(0.47, '#e4ece8');
+    grad.addColorStop(0.535, '#f8efd8');
+    grad.addColorStop(0.60, '#e3e9e4');
+    grad.addColorStop(0.75, '#7c9a88');
+    grad.addColorStop(1.0, '#36583d');
   }
 
   ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, 512, 256);
+  ctx.fillRect(0, 0, 1024, 512);
 
-  // Soft sun halo or starry night sky
   if (timeOfDay === 'night') {
-    ctx.fillStyle = 'rgba(226, 232, 240, 0.85)';
-    for (let i = 0; i < 160; i++) {
-      const sx = (i * 197 + 31) % 512;
-      const sy = (i * 83 + 17) % 118;
-      const r = i % 5 === 0 ? 1.5 : 0.9;
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.88)';
+    for (let i = 0; i < 240; i++) {
+      const sx = (i * 397 + 31) % 1024;
+      const sy = (i * 151 + 19) % 230;
+      const r = i % 7 === 0 ? 1.8 : i % 3 === 0 ? 1.2 : 0.8;
       ctx.beginPath();
       ctx.arc(sx, sy, r, 0, Math.PI * 2);
       ctx.fill();
     }
   } else {
-    // Soft golden sun glow near horizon
-    const sunX = timeOfDay === 'sunset' ? 256 : 196;
-    const sunY = timeOfDay === 'sunset' ? 124 : 112;
-    const sunGlow = ctx.createRadialGradient(sunX, sunY, 4, sunX, sunY, 96);
+    // Broad warm golden horizon bloom band
+    const bandY = timeOfDay === 'sunset' ? 268 : 264;
+    const bandGrad = ctx.createLinearGradient(0, bandY - 52, 0, bandY + 46);
     if (timeOfDay === 'sunset') {
-      sunGlow.addColorStop(0, 'rgba(255, 244, 214, 0.95)');
-      sunGlow.addColorStop(0.25, 'rgba(253, 186, 116, 0.55)');
-      sunGlow.addColorStop(1, 'rgba(253, 186, 116, 0)');
+      bandGrad.addColorStop(0, 'rgba(255, 196, 128, 0)');
+      bandGrad.addColorStop(0.5, 'rgba(255, 206, 138, 0.34)');
+      bandGrad.addColorStop(1, 'rgba(255, 196, 128, 0)');
     } else {
-      sunGlow.addColorStop(0, 'rgba(255, 252, 238, 0.92)');
-      sunGlow.addColorStop(0.3, 'rgba(255, 245, 214, 0.42)');
-      sunGlow.addColorStop(1, 'rgba(255, 245, 214, 0)');
+      bandGrad.addColorStop(0, 'rgba(255, 246, 218, 0)');
+      bandGrad.addColorStop(0.52, 'rgba(255, 247, 222, 0.42)');
+      bandGrad.addColorStop(1, 'rgba(244, 248, 240, 0)');
+    }
+    ctx.fillStyle = bandGrad;
+    ctx.fillRect(0, bandY - 52, 1024, 98);
+
+    // Luminous morning sun disc & atmospheric scattering corona
+    const sunX = timeOfDay === 'sunset' ? 512 : 382;
+    const sunY = timeOfDay === 'sunset' ? 248 : 226;
+    const sunGlow = ctx.createRadialGradient(sunX, sunY, 8, sunX, sunY, 220);
+    if (timeOfDay === 'sunset') {
+      sunGlow.addColorStop(0, 'rgba(255, 250, 228, 0.98)');
+      sunGlow.addColorStop(0.18, 'rgba(255, 208, 134, 0.68)');
+      sunGlow.addColorStop(0.52, 'rgba(248, 152, 94, 0.22)');
+      sunGlow.addColorStop(1, 'rgba(248, 152, 94, 0)');
+    } else {
+      sunGlow.addColorStop(0, 'rgba(255, 253, 242, 0.96)');
+      sunGlow.addColorStop(0.2, 'rgba(255, 246, 216, 0.56)');
+      sunGlow.addColorStop(0.55, 'rgba(255, 244, 212, 0.18)');
+      sunGlow.addColorStop(1, 'rgba(255, 244, 212, 0)');
     }
     ctx.fillStyle = sunGlow;
-    ctx.fillRect(sunX - 96, sunY - 96, 192, 192);
+    ctx.fillRect(sunX - 220, sunY - 220, 440, 440);
 
-    // Gentle wispy highland morning clouds
-    ctx.fillStyle =
-      timeOfDay === 'sunset' ? 'rgba(255, 210, 180, 0.14)' : 'rgba(255, 255, 255, 0.22)';
-    for (let i = 0; i < 18; i++) {
-      const cx = (i * 73 + 22) % 512;
-      const cy = 48 + ((i * 29) % 58);
-      const cw = 36 + ((i * 19) % 52);
-      const ch = 6 + (i % 5) * 2;
+    // Layered soft highland morning clouds (lit cream undersides + crisp white crowns)
+    for (let i = 0; i < 28; i++) {
+      const cx = (i * 139 + 44) % 1024;
+      const cy = 92 + ((i * 53) % 128);
+      const cw = 64 + ((i * 37) % 112);
+      const ch = 10 + (i % 5) * 4.5;
+
+      // Soft warm sunlit under-glow
+      ctx.fillStyle =
+        timeOfDay === 'sunset' ? 'rgba(255, 200, 162, 0.16)' : 'rgba(255, 252, 240, 0.18)';
       ctx.beginPath();
-      ctx.ellipse(cx, cy, cw, ch, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx, cy + ch * 0.28, cw * 1.04, ch * 0.85, 0, 0, Math.PI * 2);
+      ctx.fill();
+
+      // Main wispy cloud body
+      ctx.fillStyle =
+        timeOfDay === 'sunset' ? 'rgba(255, 222, 198, 0.18)' : 'rgba(255, 255, 255, 0.26)';
+      ctx.beginPath();
+      ctx.ellipse(cx - cw * 0.18, cy, cw * 0.72, ch, 0, 0, Math.PI * 2);
+      ctx.ellipse(cx + cw * 0.22, cy + ch * 0.08, cw * 0.62, ch * 0.82, 0, 0, Math.PI * 2);
       ctx.fill();
     }
   }
@@ -91,7 +124,8 @@ function createSkyDomeTexture(timeOfDay: WorldTimeOfDay): THREE.CanvasTexture {
 
 /**
  * Create a continuous 360° sculpted volcanic mountain ridge silhouette
- * (smooth organic mountain horizon instead of low-poly pyramid cones).
+ * with vertical vertex-color mist shading so bases dissolve naturally into valley fog
+ * while sunlit peaks stand out against the golden morning horizon.
  */
 function createMountainRidgeGeometry(
   radius: number,
@@ -99,9 +133,11 @@ function createMountainRidgeGeometry(
   minHeight: number,
   maxHeight: number,
   seedOffset: number,
+  volcanicSpireBias = 0,
 ): THREE.BufferGeometry {
-  const segs = 144;
+  const segs = 180;
   const positions: number[] = [];
+  const colors: number[] = [];
   const indices: number[] = [];
 
   for (let i = 0; i <= segs; i++) {
@@ -109,26 +145,51 @@ function createMountainRidgeGeometry(
     const x = Math.cos(a) * radius;
     const z = Math.sin(a) * radius;
 
-    // Multi-octave organic mountain profile (Bandung / Tangkuban Perahu / Burangrang silhouette)
+    // Multi-octave organic Bandung / Tangkuban Perahu / Burangrang volcanic skyline
     const ridgeNoise =
-      0.42 * Math.sin(a * 3 + seedOffset) +
-      0.28 * Math.sin(a * 7 + seedOffset * 1.7) +
-      0.18 * Math.cos(a * 13 - seedOffset * 0.8) +
-      0.12 * Math.sin(a * 23 + seedOffset * 2.3);
-    const norm = Math.max(0, Math.min(1, ridgeNoise * 0.5 + 0.5));
-    const h = minHeight + Math.pow(norm, 1.35) * (maxHeight - minHeight);
+      0.38 * Math.sin(a * 3 + seedOffset) +
+      0.26 * Math.sin(a * 7 + seedOffset * 1.7) +
+      0.18 * Math.cos(a * 11 - seedOffset * 0.85) +
+      0.11 * Math.sin(a * 19 + seedOffset * 2.1) +
+      0.07 * Math.cos(a * 31 - seedOffset * 1.3);
 
-    positions.push(x, baseY, z); // bottom skirt vertex
-    positions.push(x, baseY + h, z); // mountain crest vertex
+    // Optional iconic twin volcanic cones (like Lembang's misty background peaks)
+    const volcanoPeak =
+      volcanicSpireBias > 0
+        ? volcanicSpireBias *
+          (Math.exp(-Math.pow(Math.sin((a - 0.65) * 0.5) * 3.8, 2)) +
+            0.78 * Math.exp(-Math.pow(Math.sin((a - 2.45) * 0.5) * 4.2, 2)) +
+            0.85 * Math.exp(-Math.pow(Math.sin((a - 4.35) * 0.5) * 3.5, 2)))
+        : 0;
+
+    const norm = Math.max(0, Math.min(1, ridgeNoise * 0.5 + 0.5));
+    const h = minHeight + Math.pow(norm, 1.32) * (maxHeight - minHeight) + volcanoPeak;
+
+    // 3 vertical stations per column: misty base -> mid-slope -> crisp crest
+    positions.push(x, baseY, z);
+    positions.push(x, baseY + h * 0.44, z);
+    positions.push(x, baseY + h, z);
+
+    // Vertex brightness gradient (material color multiplies these cleanly for all times of day!)
+    // Bright misty valley skirt at bottom -> rich shadowed ridge body -> sunlit atmospheric crest
+    const sunRim = 0.04 * Math.sin(a * 5 + seedOffset);
+    colors.push(1.18, 1.18, 1.14); // base softly lifted toward golden morning haze
+    colors.push(0.95 + sunRim, 0.96 + sunRim, 0.98); // mid-mountain body
+    colors.push(0.84 + sunRim, 0.87 + sunRim, 0.92); // upper ridge silhouette
 
     if (i < segs) {
-      const idx = i * 2;
-      indices.push(idx, idx + 2, idx + 1, idx + 1, idx + 2, idx + 3);
+      const idx = i * 3;
+      const next = (i + 1) * 3;
+      // Lower band
+      indices.push(idx, next, idx + 1, idx + 1, next, next + 1);
+      // Upper band
+      indices.push(idx + 1, next + 1, idx + 2, idx + 2, next + 1, next + 2);
     }
   }
 
   const geo = new THREE.BufferGeometry();
   geo.setAttribute('position', new THREE.Float32BufferAttribute(positions, 3));
+  geo.setAttribute('color', new THREE.Float32BufferAttribute(colors, 3));
   geo.setIndex(indices);
   geo.computeVertexNormals();
   return geo;
@@ -165,13 +226,63 @@ function createLandmarkSignTexture(name: string, distanceKm: string): THREE.Canv
 }
 
 /**
- * Build a rich procedural Bandung–Lembang 3D world:
- * - Procedural atmospheric Sky Dome (morning golden mist, sunset, starry night)
- * - 2 concentric sculpted volcanic mountain horizon rings
- * - Multi-tiered lush stylized Pine Trees (3 foliage tiers + per-instance green shades!)
- * - Rounded broadleaf tropical trees + roadside bushes & rocks
- * - Warm pitched-roof hillside villas / buildings at lower elevation (< 850m)
- * - Crisp tight-frustum directional sun shadows around the cyclist
+ * Exact piecewise-linear terrain elevation matching routeTo3dSpline.ts left/right stations
+ * so conifers, broadleaf trees, and roadside shrubs sit firmly rooted on the terraced slopes.
+ */
+function sampleSlopeOffsetY(side: number, offsetFromCenter: number, elevationM: number): number {
+  const roadHalfW = 3.85;
+  const extra = Math.max(0, offsetFromCenter - roadHalfW);
+
+  const interp = (pts: Array<[number, number]>, x: number) => {
+    if (x <= pts[0][0]) return pts[0][1];
+    for (let i = 0; i < pts.length - 1; i++) {
+      const [x0, y0] = pts[i];
+      const [x1, y1] = pts[i + 1];
+      if (x <= x1) {
+        const t = (x - x0) / Math.max(0.001, x1 - x0);
+        return y0 + (y1 - y0) * t;
+      }
+    }
+    return pts[pts.length - 1][1];
+  };
+
+  if (side === -1) {
+    return interp(
+      [
+        [0.0, -0.04],
+        [3.2, -0.45],
+        [14, -3.6],
+        [34, -9.5],
+        [70, -19],
+        [130, -34],
+      ],
+      extra,
+    );
+  }
+
+  const hillFactor = elevationM > 800 ? 1.0 : 0.62;
+  return (
+    interp(
+      [
+        [0.0, -0.04],
+        [2.6, 0.12],
+        [9.5, 4.9],
+        [26, 10.6],
+        [60, 19.5],
+        [130, 32],
+      ],
+      extra,
+    ) * hillFactor
+  );
+}
+
+/**
+ * Build a painterly sunlit Bandung–Lembang 3D highland world matching mockup_3d_cyclist.jpg:
+ * - High-res golden-mist atmospheric Sky Dome (morning / sunset / night)
+ * - 3 concentric mist-faded sculpted volcanic mountain ranges
+ * - Tall slender 5-tier Lembang conifers with sunlit crown shading
+ * - Multi-cluster organic broadleaf highland trees + roadside bushes hugging cliff & guardrail
+ * - Warm golden raking morning sun with crisp soft PCF shadows across the asphalt
  */
 export function buildEnvironment3D(
   route: Route,
@@ -181,19 +292,20 @@ export function buildEnvironment3D(
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Calibrated 3-Point Outdoor Lighting + Tight Shadow Frustum around Cyclist
-  const hemiLight = new THREE.HemisphereLight(0xdff2ff, 0x3b5c34, 1.12);
+  // 1. Calibrated Golden-Morning 3-Point Outdoor Lighting + Tight Cyclist Shadow Frustum
+  const hemiLight = new THREE.HemisphereLight(0xe8f5ff, 0x4a6f39, 1.18);
   group.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff4db, 2.05);
+  const sunLight = new THREE.DirectionalLight(0xfff0ce, 2.32);
   sunLight.castShadow = quality !== 'low';
   const shadowRes = quality === 'high' ? 2048 : 1024;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
-  sunLight.shadow.camera.near = 5;
-  sunLight.shadow.camera.far = 140;
-  sunLight.shadow.bias = -0.0004;
-  sunLight.shadow.normalBias = 0.025;
-  const d = 24;
+  sunLight.shadow.camera.near = 6;
+  sunLight.shadow.camera.far = 145;
+  sunLight.shadow.bias = -0.00035;
+  sunLight.shadow.normalBias = 0.024;
+  sunLight.shadow.radius = 3;
+  const d = 22;
   sunLight.shadow.camera.left = -d;
   sunLight.shadow.camera.right = d;
   sunLight.shadow.camera.top = d;
@@ -201,13 +313,13 @@ export function buildEnvironment3D(
   group.add(sunLight);
   group.add(sunLight.target);
 
-  // Subtle cool rear-side rim light to separate carbon bike & rider silhouette from sunlit terrain
-  const rimLight = new THREE.DirectionalLight(0xc8dcf0, 0.55);
+  // Subtle cool atmospheric back-right fill light to sculpt dark carbon & jersey edges
+  const rimLight = new THREE.DirectionalLight(0xd4e9fa, 0.56);
   group.add(rimLight);
   group.add(rimLight.target);
 
   // 2. Procedural Sky Dome (follows rider so horizon never clips)
-  const skyGeo = new THREE.SphereGeometry(1180, 32, 20);
+  const skyGeo = new THREE.SphereGeometry(1240, 36, 24);
   let skyTex = createSkyDomeTexture('morning');
   const skyMat = new THREE.MeshBasicMaterial({
     map: skyTex,
@@ -219,47 +331,65 @@ export function buildEnvironment3D(
   group.add(skyMesh);
   disposables.push(skyGeo, skyMat);
 
-  // 3. Distant Base Valley Floor (far below terraced terrain skirt)
-  const groundGeo = new THREE.PlaneGeometry(3600, 3600);
+  // 3. Distant Base Valley Floor (deep below terraced terrain skirt)
+  const groundGeo = new THREE.PlaneGeometry(3800, 3800);
   groundGeo.rotateX(-Math.PI / 2);
-  const groundMat = new THREE.MeshLambertMaterial({ color: 0x345938 });
+  const groundMat = new THREE.MeshLambertMaterial({ color: 0x3b633c });
   const groundMesh = new THREE.Mesh(groundGeo, groundMat);
-  groundMesh.position.y = -34;
+  groundMesh.position.y = -36;
   group.add(groundMesh);
   disposables.push(groundGeo, groundMat);
 
-  // 4. Two Concentric Layered Volcanic Mountain Ranges (mid-haze hills + distant misty peaks)
+  // 4. Three Concentric Layered Atmospheric Volcanic Mountain Ranges (mist-graded!)
   const mountainGroup = new THREE.Group();
-  const nearRidgeGeo = createMountainRidgeGeometry(460, -45, 38, 125, 0.7);
+
+  const nearRidgeGeo = createMountainRidgeGeometry(390, -48, 34, 112, 0.7, 0);
   const nearRidgeMat = new THREE.MeshBasicMaterial({
-    color: 0x5c8577,
+    color: 0x5c7f6f,
+    vertexColors: true,
     side: THREE.DoubleSide,
     fog: true,
   });
   const nearRidge = new THREE.Mesh(nearRidgeGeo, nearRidgeMat);
 
-  const farRidgeGeo = createMountainRidgeGeometry(840, -55, 95, 255, 2.9);
+  const midRidgeGeo = createMountainRidgeGeometry(650, -54, 68, 185, 2.1, 42);
+  const midRidgeMat = new THREE.MeshBasicMaterial({
+    color: 0x85a2ab,
+    vertexColors: true,
+    side: THREE.DoubleSide,
+    fog: true,
+  });
+  const midRidge = new THREE.Mesh(midRidgeGeo, midRidgeMat);
+
+  const farRidgeGeo = createMountainRidgeGeometry(960, -62, 110, 275, 3.8, 95);
   const farRidgeMat = new THREE.MeshBasicMaterial({
-    color: 0x8fb0bc,
+    color: 0xaabec8,
+    vertexColors: true,
     side: THREE.DoubleSide,
     fog: true,
   });
   const farRidge = new THREE.Mesh(farRidgeGeo, farRidgeMat);
 
-  mountainGroup.add(nearRidge, farRidge);
+  mountainGroup.add(nearRidge, midRidge, farRidge);
   group.add(mountainGroup);
-  disposables.push(nearRidgeGeo, nearRidgeMat, farRidgeGeo, farRidgeMat);
+  disposables.push(
+    nearRidgeGeo,
+    nearRidgeMat,
+    midRidgeGeo,
+    midRidgeMat,
+    farRidgeGeo,
+    farRidgeMat,
+  );
 
   // 5. Lush Procedural Roadside Biome Props via InstancedMesh
-  const densityStep = quality === 'high' ? 14 : quality === 'medium' ? 20 : 32;
+  const densityStep = quality === 'high' ? 12 : quality === 'medium' ? 18 : 30;
   const pineTrunkMatrices: THREE.Matrix4[] = [];
-  const pineTier1Matrices: THREE.Matrix4[] = [];
-  const pineTier2Matrices: THREE.Matrix4[] = [];
-  const pineTier3Matrices: THREE.Matrix4[] = [];
+  const pineTiers: THREE.Matrix4[][] = [[], [], [], [], []];
   const pineColors: THREE.Color[] = [];
 
   const broadTrunkMatrices: THREE.Matrix4[] = [];
-  const broadCanopyMatrices: THREE.Matrix4[] = [];
+  const broadCanopyMainMatrices: THREE.Matrix4[] = [];
+  const broadCanopySubMatrices: THREE.Matrix4[] = [];
   const broadColors: THREE.Color[] = [];
 
   const bushMatrices: THREE.Matrix4[] = [];
@@ -275,140 +405,165 @@ export function buildEnvironment3D(
     return s - Math.floor(s);
   };
 
-  const pinePalette = [0x265933, 0x2f6838, 0x224e2d, 0x38703b, 0x1e4a2b];
-  const broadPalette = [0x4c8237, 0x5d943c, 0x3d7231, 0x6b9e42];
-  const bushPalette = [0x497d34, 0x5c913b, 0x3b6b2f, 0x679942];
-  const wallPalette = [0xdcd3c4, 0xcbd5e1, 0xe7dfd1, 0xb8c4cf];
+  // Rich Lembang cypress/pine + sunlit highland foliage palettes matching the mockup
+  const pinePalette = [0x2a5c32, 0x346a37, 0x24512c, 0x3f753a, 0x2c6134];
+  const broadPalette = [0x4f8437, 0x60973e, 0x427431, 0x70a244, 0x568d3a];
+  const bushPalette = [0x528836, 0x679c3f, 0x457830, 0x76a846, 0x5c913b];
+  const wallPalette = [0xe2d8c8, 0xd4dbe3, 0xebe3d5, 0xc3cdd6];
 
   const maxD = Math.min(road.totalDistanceM, 30000);
-  for (let dist = 12; dist < maxD; dist += densityStep) {
+  for (let dist = 10; dist < maxD; dist += densityStep) {
     const f = road.sampleFrame(dist);
-    const seed = dist * 0.17;
+    const seed = dist * 0.173;
 
     for (const side of [-1, 1]) {
       const r1 = hash(seed + side * 7.1);
       const r2 = hash(seed + side * 19.3);
       const r3 = hash(seed + side * 43.7);
 
-      // Estimate approximate vertical terrain offset so trees sit firmly on the slope!
-      const approxSlopeY = (offsetFromCenter: number) => {
-        const edgeDist = Math.max(0, offsetFromCenter - 3.8);
-        if (side === -1) {
-          // Left valley slopes down smoothly
-          return -edgeDist * 0.24;
-        }
-        // Right hillside rises gently (steeper at higher elevation)
-        const hillFactor = f.elevationM > 820 ? 1.0 : 0.45;
-        return Math.min(edgeDist * 0.38, 12) * hillFactor;
-      };
-
-      // Roadside bushes hugging both shoulders & embankments
-      if (r3 < 0.78) {
-        const bOff = 5.4 + r1 * 4.5;
-        const bScale = 0.65 + r2 * 0.95;
+      // 5a. Sunlit foreground roadside bushes hugging cliff base (right) & outside guardrail (left)
+      if (r3 < 0.86) {
+        const bOff = side === 1 ? 5.15 + r1 * 1.15 : 5.45 + r1 * 2.8;
+        const bScale = 0.62 + r2 * 0.78;
         dummy.position.set(
           f.position.x + f.right.x * side * bOff,
-          f.position.y + approxSlopeY(bOff) + bScale * 0.35,
+          f.position.y + sampleSlopeOffsetY(side, bOff, f.elevationM) + bScale * 0.34,
           f.position.z + f.right.z * side * bOff,
         );
         dummy.rotation.set(0, r1 * Math.PI * 2, 0);
-        dummy.scale.set(bScale * 1.25, bScale * 0.8, bScale * 1.15);
+        dummy.scale.set(bScale * 1.32, bScale * 0.78, bScale * 1.18);
         dummy.updateMatrix();
         bushMatrices.push(dummy.matrix.clone());
         bushColors.push(new THREE.Color(bushPalette[Math.floor(r2 * bushPalette.length)]));
       }
 
-      // Scattered warm hillside villas at lower Bandung (< 840m) set neatly back
-      if (f.elevationM < 840 && r1 < 0.24) {
-        const offset = 15 + r2 * 12;
-        const bw = 5.5 + r1 * 4.5;
-        const bh = 3.8 + r2 * 4.2;
-        const bd = 5.0 + r3 * 4.5;
+      // Secondary lush tea/cliff-lip scrub right along the top edge of the right rock cut!
+      if (side === 1 && r2 < 0.68) {
+        const lipOff = 12.8 + r1 * 2.4;
+        const lipScale = 0.72 + r3 * 0.65;
+        dummy.position.set(
+          f.position.x + f.right.x * lipOff,
+          f.position.y + sampleSlopeOffsetY(1, lipOff, f.elevationM) + lipScale * 0.28,
+          f.position.z + f.right.z * lipOff,
+        );
+        dummy.rotation.set(0, r3 * Math.PI * 2, 0);
+        dummy.scale.set(lipScale * 1.35, lipScale * 0.72, lipScale * 1.2);
+        dummy.updateMatrix();
+        bushMatrices.push(dummy.matrix.clone());
+        bushColors.push(new THREE.Color(bushPalette[Math.floor(r1 * bushPalette.length)]));
+      }
+
+      // 5b. Scattered warm pitched-roof hillside villas at lower Bandung (< 820m), set well back
+      if (f.elevationM < 820 && r1 < 0.2) {
+        const offset = side === 1 ? 18 + r2 * 14 : 15 + r2 * 14;
+        const bw = 5.4 + r1 * 4.2;
+        const bh = 3.8 + r2 * 3.8;
+        const bd = 4.8 + r3 * 4.2;
         const bx = f.position.x + f.right.x * side * offset;
-        const by = f.position.y + approxSlopeY(offset);
+        const by = f.position.y + sampleSlopeOffsetY(side, offset, f.elevationM);
         const bz = f.position.z + f.right.z * side * offset;
         const yaw = Math.atan2(f.tangent.x, f.tangent.z);
 
-        dummy.position.set(bx, by + bh * 0.45, bz);
+        dummy.position.set(bx, by + bh * 0.44, bz);
         dummy.rotation.set(0, yaw, 0);
         dummy.scale.set(bw, bh, bd);
         dummy.updateMatrix();
         buildingWallMatrices.push(dummy.matrix.clone());
         buildingColors.push(new THREE.Color(wallPalette[Math.floor(r3 * wallPalette.length)]));
 
-        // Pitched terracotta roof
-        dummy.position.set(bx, by + bh * 0.92 + 1.15, bz);
+        dummy.position.set(bx, by + bh * 0.9 + 1.1, bz);
         dummy.rotation.set(0, yaw + Math.PI / 4, 0);
-        dummy.scale.set(bw * 0.82, 2.3, bd * 0.82);
+        dummy.scale.set(bw * 0.82, 2.25, bd * 0.82);
         dummy.updateMatrix();
         buildingRoofMatrices.push(dummy.matrix.clone());
         continue;
       }
 
-      // Multi-tiered Pine Trees + Tropical Valley Trees
-      const count = f.elevationM > 960 ? 2 : 2;
-      for (let t = 0; t < count; t++) {
+      // 5c. Tall Slender 5-Tier Conifers & Multi-Cluster Broadleaf Highland Trees
+      // Right side stays cleanly above the rock-cut cliff face (offset >= 14.2m)!
+      const treeCount = 2;
+      for (let t = 0; t < treeCount; t++) {
         const rt = hash(seed + side * 61 + t * 17.3);
         const rt2 = hash(seed + side * 89 + t * 23.1);
-        const offset = 8.2 + t * 12.5 + rt * 11;
+        const rt3 = hash(seed + side * 131 + t * 31.7);
+
+        const offset =
+          side === 1
+            ? 14.2 + t * 13.5 + rt * 10.5 // perched atop & behind the ochre cliff on tea terraces
+            : 8.4 + t * 13.0 + rt * 11.5; // rising up from the left valley below the guardrail
+
         const px = f.position.x + f.right.x * side * offset;
-        const py = f.position.y + approxSlopeY(offset) - 0.5;
+        const py = f.position.y + sampleSlopeOffsetY(side, offset, f.elevationM) - 0.55;
         const pz = f.position.z + f.right.z * side * offset;
 
-        // Higher elevation -> mostly tall stylized conifers (Lembang pines); lower/valley -> mix with rounded broadleaf trees!
-        const isPine = f.elevationM > 920 ? rt2 > 0.22 : rt2 > 0.48;
+        // Mostly iconic slender conifers (like the mockup), accented with broadleaf valley trees
+        const isPine = f.elevationM > 880 ? rt2 > 0.24 : rt2 > 0.42;
         if (isPine) {
-          const s = (f.elevationM > 1000 ? 1.05 : 0.88) + rt * 0.85;
+          const s = (f.elevationM > 980 ? 1.05 : 0.92) + rt * 0.88;
           const col = new THREE.Color(pinePalette[Math.floor(rt2 * pinePalette.length)]);
 
           // Bark trunk
-          dummy.position.set(px, py + 1.45 * s, pz);
+          dummy.position.set(px, py + 1.65 * s, pz);
           dummy.rotation.set(0, rt * Math.PI * 2, 0);
-          dummy.scale.set(s, s, s);
+          dummy.scale.set(s * 0.92, s * 1.12, s * 0.92);
           dummy.updateMatrix();
           pineTrunkMatrices.push(dummy.matrix.clone());
 
-          // Bottom wide foliage tier
-          dummy.position.set(px, py + 3.4 * s, pz);
-          dummy.scale.set(s * 1.15, s * 1.05, s * 1.15);
-          dummy.updateMatrix();
-          pineTier1Matrices.push(dummy.matrix.clone());
-
-          // Middle foliage tier
-          dummy.position.set(px, py + 5.2 * s, pz);
-          dummy.scale.set(s * 0.88, s * 1.0, s * 0.88);
-          dummy.updateMatrix();
-          pineTier2Matrices.push(dummy.matrix.clone());
-
-          // Top crown foliage tier
-          dummy.position.set(px, py + 6.9 * s, pz);
-          dummy.scale.set(s * 0.56, s * 0.92, s * 0.56);
-          dummy.updateMatrix();
-          pineTier3Matrices.push(dummy.matrix.clone());
-
+          // 5 slender stepped conifer tiers (iconic tall Lembang pine silhouette)
+          const tierSpecs: Array<[number, number, number]> = [
+            [3.15, 1.18, 0.98],
+            [4.55, 1.0, 0.96],
+            [5.9, 0.82, 0.94],
+            [7.15, 0.62, 0.92],
+            [8.25, 0.42, 0.88],
+          ];
+          for (let k = 0; k < 5; k++) {
+            const [yH, rScale, hScale] = tierSpecs[k];
+            dummy.position.set(px, py + yH * s, pz);
+            dummy.rotation.set(0, rt * Math.PI * 2 + k * 0.68, 0);
+            dummy.scale.set(s * rScale, s * hScale, s * rScale);
+            dummy.updateMatrix();
+            pineTiers[k].push(dummy.matrix.clone());
+          }
           pineColors.push(col);
         } else {
-          // Lush rounded broadleaf highland tree
-          const s = 0.85 + rt * 0.7;
-          dummy.position.set(px, py + 1.6 * s, pz);
-          dummy.rotation.set(0, rt * Math.PI * 2, 0);
-          dummy.scale.set(s * 0.85, s * 1.1, s * 0.85);
+          // Multi-cluster organic broadleaf highland tree
+          const s = 0.88 + rt * 0.72;
+          const rotY = rt * Math.PI * 2;
+          dummy.position.set(px, py + 1.7 * s, pz);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(s * 0.85, s * 1.15, s * 0.85);
           dummy.updateMatrix();
           broadTrunkMatrices.push(dummy.matrix.clone());
 
-          dummy.position.set(px, py + 3.9 * s, pz);
-          dummy.scale.set(s * 1.65, s * 1.35, s * 1.55);
+          // Main crown lobe
+          dummy.position.set(px, py + 4.15 * s, pz);
+          dummy.rotation.set(0, rotY, 0);
+          dummy.scale.set(s * 1.55, s * 1.28, s * 1.48);
           dummy.updateMatrix();
-          broadCanopyMatrices.push(dummy.matrix.clone());
+          broadCanopyMainMatrices.push(dummy.matrix.clone());
+
+          // Secondary offset sunlit crown lobe for organic silhouette
+          const offAng = rt3 * Math.PI * 2;
+          dummy.position.set(
+            px + Math.cos(offAng) * 0.85 * s,
+            py + (4.75 + rt2 * 0.45) * s,
+            pz + Math.sin(offAng) * 0.85 * s,
+          );
+          dummy.rotation.set(0.15, rotY + 1.2, 0.12);
+          dummy.scale.set(s * 1.12, s * 1.02, s * 1.08);
+          dummy.updateMatrix();
+          broadCanopySubMatrices.push(dummy.matrix.clone());
+
           broadColors.push(new THREE.Color(broadPalette[Math.floor(rt * broadPalette.length)]));
         }
       }
     }
   }
 
-  // Build InstancedMeshes with per-instance color variety & frustum safety
+  // Build InstancedMeshes with vertical sunlit crown shading & frustum safety
   if (pineTrunkMatrices.length > 0) {
-    const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 3.0, 6);
+    const trunkGeo = new THREE.CylinderGeometry(0.15, 0.28, 3.2, 6);
     const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.92 });
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, pineTrunkMatrices.length);
     pineTrunkMatrices.forEach((m, i) => trunkInst.setMatrixAt(i, m));
@@ -417,51 +572,89 @@ export function buildEnvironment3D(
     group.add(trunkInst);
     disposables.push(trunkGeo, trunkMat);
 
-    const tierGeo = new THREE.ConeGeometry(2.1, 3.1, 8);
-    const tierMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 });
+    // Slender, crisp-edged 7-sided cone for painterly stepped conifer foliage
+    const tierGeo = new THREE.ConeGeometry(1.52, 2.35, 7);
+    const tierMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.86,
+      metalness: 0.0,
+      flatShading: true,
+    });
     disposables.push(tierGeo, tierMat);
 
-    for (const tierList of [pineTier1Matrices, pineTier2Matrices, pineTier3Matrices]) {
+    // Bottom foliage slightly shaded, top crown brightened by morning sun!
+    const tierLightMultipliers = [0.84, 0.93, 1.02, 1.1, 1.18];
+    const tmpTint = new THREE.Color();
+
+    for (let k = 0; k < 5; k++) {
+      const tierList = pineTiers[k];
+      const mult = tierLightMultipliers[k];
       const inst = new THREE.InstancedMesh(tierGeo, tierMat, tierList.length);
       tierList.forEach((m, i) => {
         inst.setMatrixAt(i, m);
-        inst.setColorAt(i, pineColors[i]);
+        tmpTint.copy(pineColors[i]).multiplyScalar(mult);
+        inst.setColorAt(i, tmpTint);
       });
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
       inst.frustumCulled = false;
-      if (quality === 'high') inst.castShadow = true;
+      if (quality === 'high' && k <= 2) inst.castShadow = true;
       group.add(inst);
     }
   }
 
-  if (broadCanopyMatrices.length > 0) {
-    const btGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.2, 6);
+  if (broadCanopyMainMatrices.length > 0) {
+    const btGeo = new THREE.CylinderGeometry(0.16, 0.27, 3.3, 6);
     const btMat = new THREE.MeshStandardMaterial({ color: 0x62462d, roughness: 0.92 });
     const btInst = new THREE.InstancedMesh(btGeo, btMat, broadTrunkMatrices.length);
     broadTrunkMatrices.forEach((m, i) => btInst.setMatrixAt(i, m));
     btInst.instanceMatrix.needsUpdate = true;
     btInst.frustumCulled = false;
 
-    const bcGeo = new THREE.IcosahedronGeometry(1.45, 1);
-    const bcMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.0 });
-    const bcInst = new THREE.InstancedMesh(bcGeo, bcMat, broadCanopyMatrices.length);
-    broadCanopyMatrices.forEach((m, i) => {
-      bcInst.setMatrixAt(i, m);
-      bcInst.setColorAt(i, broadColors[i]);
+    const bcGeo = new THREE.IcosahedronGeometry(1.42, 1);
+    const bcMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.85,
+      metalness: 0.0,
+      flatShading: true,
     });
-    bcInst.instanceMatrix.needsUpdate = true;
-    if (bcInst.instanceColor) bcInst.instanceColor.needsUpdate = true;
-    bcInst.frustumCulled = false;
-    if (quality === 'high') bcInst.castShadow = true;
 
-    group.add(btInst, bcInst);
+    const bcMainInst = new THREE.InstancedMesh(bcGeo, bcMat, broadCanopyMainMatrices.length);
+    const bcSubInst = new THREE.InstancedMesh(bcGeo, bcMat, broadCanopySubMatrices.length);
+    const subTint = new THREE.Color();
+
+    broadCanopyMainMatrices.forEach((m, i) => {
+      bcMainInst.setMatrixAt(i, m);
+      bcMainInst.setColorAt(i, broadColors[i]);
+    });
+    broadCanopySubMatrices.forEach((m, i) => {
+      bcSubInst.setMatrixAt(i, m);
+      subTint.copy(broadColors[i]).multiplyScalar(1.12);
+      bcSubInst.setColorAt(i, subTint);
+    });
+
+    bcMainInst.instanceMatrix.needsUpdate = true;
+    if (bcMainInst.instanceColor) bcMainInst.instanceColor.needsUpdate = true;
+    bcMainInst.frustumCulled = false;
+
+    bcSubInst.instanceMatrix.needsUpdate = true;
+    if (bcSubInst.instanceColor) bcSubInst.instanceColor.needsUpdate = true;
+    bcSubInst.frustumCulled = false;
+
+    if (quality === 'high') bcMainInst.castShadow = true;
+
+    group.add(btInst, bcMainInst, bcSubInst);
     disposables.push(btGeo, btMat, bcGeo, bcMat);
   }
 
   if (bushMatrices.length > 0) {
-    const bushGeo = new THREE.DodecahedronGeometry(0.85, 1);
-    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0 });
+    const bushGeo = new THREE.DodecahedronGeometry(0.84, 1);
+    const bushMat = new THREE.MeshStandardMaterial({
+      color: 0xffffff,
+      roughness: 0.88,
+      metalness: 0.0,
+      flatShading: true,
+    });
     const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushMatrices.length);
     bushMatrices.forEach((m, i) => {
       bushInst.setMatrixAt(i, m);
@@ -508,9 +701,9 @@ export function buildEnvironment3D(
       const f = road.sampleFrame(lm.distanceM);
       const signGroup = new THREE.Group();
       signGroup.position.set(
-        f.position.x + f.right.x * 5.4,
+        f.position.x + f.right.x * 5.6,
         f.position.y,
-        f.position.z + f.right.z * 5.4,
+        f.position.z + f.right.z * 5.6,
       );
       signGroup.rotation.y = Math.atan2(-f.tangent.x, -f.tangent.z);
 
@@ -541,59 +734,63 @@ export function buildEnvironment3D(
       currentSkyTime = timeOfDay;
     }
 
-    const fogDensity = q === 'low' ? 0.0028 : q === 'medium' ? 0.0019 : 0.00145;
+    const fogDensity = q === 'low' ? 0.0025 : q === 'medium' ? 0.00175 : 0.00135;
 
     if (timeOfDay === 'sunset') {
       scene.background = new THREE.Color(0x3a2342);
-      scene.fog = new THREE.FogExp2(0x9a5c63, fogDensity);
+      scene.fog = new THREE.FogExp2(0xa66368, fogDensity);
       hemiLight.color.setHex(0xffbe88);
-      hemiLight.groundColor.setHex(0x2c2233);
-      hemiLight.intensity = 1.0;
-      sunLight.color.setHex(0xff9248);
-      sunLight.intensity = 2.25;
+      hemiLight.groundColor.setHex(0x2d2334);
+      hemiLight.intensity = 1.04;
+      sunLight.color.setHex(0xff944a);
+      sunLight.intensity = 2.38;
       rimLight.color.setHex(0x8fa4d4);
-      rimLight.intensity = 0.52;
+      rimLight.intensity = 0.54;
       nearRidgeMat.color.setHex(0x52374f);
-      farRidgeMat.color.setHex(0x8c5666);
+      midRidgeMat.color.setHex(0x74475d);
+      farRidgeMat.color.setHex(0x9b5f6c);
       groundMat.color.setHex(0x283626);
     } else if (timeOfDay === 'night') {
       scene.background = new THREE.Color(0x090b0f);
-      scene.fog = new THREE.FogExp2(0x10141c, fogDensity * 1.4);
+      scene.fog = new THREE.FogExp2(0x101520, fogDensity * 1.45);
       hemiLight.color.setHex(0x7c98b8);
       hemiLight.groundColor.setHex(0x0c0f15);
-      hemiLight.intensity = 0.52;
+      hemiLight.intensity = 0.54;
       sunLight.color.setHex(0xb8cbe0);
-      sunLight.intensity = 0.85;
+      sunLight.intensity = 0.88;
       rimLight.color.setHex(0x4b6380);
-      rimLight.intensity = 0.35;
+      rimLight.intensity = 0.36;
       nearRidgeMat.color.setHex(0x131924);
-      farRidgeMat.color.setHex(0x1b2434);
+      midRidgeMat.color.setHex(0x182130);
+      farRidgeMat.color.setHex(0x1f2a3d);
       groundMat.color.setHex(0x0c1310);
     } else {
-      // Golden sunlit misty highland morning
-      scene.background = new THREE.Color(0xbcd7e6);
-      scene.fog = new THREE.FogExp2(0xd5e4e6, fogDensity);
-      hemiLight.color.setHex(0xebf6ff);
-      hemiLight.groundColor.setHex(0x466b3a);
-      hemiLight.intensity = 1.22;
-      sunLight.color.setHex(0xfff1d6);
-      sunLight.intensity = 2.15;
-      rimLight.color.setHex(0xd4e8fa);
-      rimLight.intensity = 0.58;
-      nearRidgeMat.color.setHex(0x5d8274);
-      farRidgeMat.color.setHex(0x9cb8c2);
-      groundMat.color.setHex(0x3a613c);
+      // Sunlit golden-mist Bandung–Lembang morning (matched to mockup_3d_cyclist.jpg!)
+      scene.background = new THREE.Color(0xc4dce8);
+      scene.fog = new THREE.FogExp2(0xdde8e6, fogDensity);
+      hemiLight.color.setHex(0xeaf6ff);
+      hemiLight.groundColor.setHex(0x4a6f39);
+      hemiLight.intensity = 1.2;
+      sunLight.color.setHex(0xfff0ce);
+      sunLight.intensity = 2.32;
+      rimLight.color.setHex(0xd4e9fa);
+      rimLight.intensity = 0.56;
+      nearRidgeMat.color.setHex(0x5b7d6e);
+      midRidgeMat.color.setHex(0x86a3ac);
+      farRidgeMat.color.setHex(0xb0c4ce);
+      groundMat.color.setHex(0x3b633c);
     }
   };
 
   const updateCenter = (x: number, y: number, z: number) => {
     skyMesh.position.set(x, y, z);
-    groundMesh.position.set(x, y - 34, z);
-    mountainGroup.position.set(x, y - 16, z);
-    sunLight.position.set(x - 28, y + 48, z - 22);
+    groundMesh.position.set(x, y - 36, z);
+    mountainGroup.position.set(x, y - 18, z);
+    // Warm golden morning sun raking from forward-left so ochre cliffs glow & crisp bike shadows sweep across asphalt
+    sunLight.position.set(x - 38, y + 32, z + 26);
     sunLight.target.position.set(x, y, z);
     sunLight.target.updateMatrixWorld();
-    rimLight.position.set(x + 26, y + 20, z + 24);
+    rimLight.position.set(x + 28, y + 22, z - 24);
     rimLight.target.position.set(x, y, z);
     rimLight.target.updateMatrixWorld();
   };

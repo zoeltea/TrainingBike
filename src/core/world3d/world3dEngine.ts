@@ -121,22 +121,25 @@ export class World3DEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.toneMappingExposure = 1.1;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && config.quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.2, 1650);
+    this.camera = new THREE.PerspectiveCamera(46, 16 / 9, 0.2, 1750);
 
-    // Subtle studio-calibrated PMREM IBL for realistic clearcoat carbon, chrome rims & visor reflections
-    if (!this.isSoftwareGl) {
+    // Calibrated PMREM IBL for realistic clearcoat carbon, galvanized steel guardrail & visor highlights
+    try {
       const pmrem = new THREE.PMREMGenerator(this.renderer);
       const roomEnv = new RoomEnvironment();
       this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
       this.scene.environment = this.envRenderTarget.texture;
-      this.scene.environmentIntensity = 0.42;
+      this.scene.environmentIntensity =
+        config.timeOfDay === 'night' ? 0.16 : config.timeOfDay === 'sunset' ? 0.36 : 0.46;
       roomEnv.dispose();
       pmrem.dispose();
+    } catch {
+      // Fallback safely if PMREM is unavailable in a restricted context
     }
 
     this.cyclist = createCyclistRig3D(config.jerseyColor, config.bikeColor);
@@ -181,7 +184,8 @@ export class World3DEngine {
       this.env.dispose();
     }
 
-    this.road = buildRoad3DVisual(route);
+    const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 1);
+    this.road = buildRoad3DVisual(route, maxAnisotropy);
     this.scene.add(this.road.group);
 
     this.env = buildEnvironment3D(route, this.road, this.isSoftwareGl ? 'low' : this.config.quality);
@@ -243,7 +247,7 @@ export class World3DEngine {
       this.env?.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
       if (this.scene.environment) {
         this.scene.environmentIntensity =
-          this.config.timeOfDay === 'night' ? 0.16 : this.config.timeOfDay === 'sunset' ? 0.34 : 0.44;
+          this.config.timeOfDay === 'night' ? 0.16 : this.config.timeOfDay === 'sunset' ? 0.36 : 0.46;
       }
     }
   }
@@ -268,15 +272,40 @@ export class World3DEngine {
     this.renderer.setSize(width, height, false);
   }
 
+  private scheduleAfterSoftwareDraw(cb: () => void): void {
+    const gl = this.renderer.getContext();
+    if (typeof WebGL2RenderingContext !== 'undefined' && gl instanceof WebGL2RenderingContext) {
+      const sync = gl.fenceSync(gl.SYNC_GPU_COMMANDS_COMPLETE, 0);
+      if (sync) {
+        gl.flush();
+        const poll = () => {
+          if (this.disposed) {
+            gl.deleteSync(sync);
+            return;
+          }
+          if (gl.clientWaitSync(sync, 0, 0) === gl.TIMEOUT_EXPIRED) {
+            this.timerId = window.setTimeout(poll, 16);
+          } else {
+            gl.deleteSync(sync);
+            cb();
+          }
+        };
+        this.timerId = window.setTimeout(poll, 16);
+        return;
+      }
+    }
+    this.timerId = window.setTimeout(cb, 33);
+  }
+
   private startLoop(): void {
     this.lastTimeMs = performance.now();
 
     const scheduleNext = () => {
       if (this.disposed) return;
       if (this.isSoftwareGl) {
-        this.timerId = window.setTimeout(() => {
+        this.scheduleAfterSoftwareDraw(() => {
           if (!this.disposed) this.rafId = requestAnimationFrame(tick);
-        }, 33);
+        });
       } else {
         this.rafId = requestAnimationFrame(tick);
       }
@@ -325,7 +354,8 @@ export class World3DEngine {
     }
 
     const frame = this.road.sampleFrame(this.visualDistanceM);
-    const laneOffset = 1.32;
+    // Positioned naturally in right cycling lane so guardrail (left), holographic chevron (center), and ochre cliffs (right) frame the shot!
+    const laneOffset = 1.12;
 
     const riderX = frame.position.x + frame.right.x * laneOffset;
     const riderY = frame.position.y + frame.right.y * laneOffset;
@@ -371,9 +401,15 @@ export class World3DEngine {
     const targetFov =
       mode === 'pov'
         ? 60 + Math.min(3.5, this.smoothSpeedKmh * 0.06)
-        : mode === 'aero'
-          ? 53 + Math.min(4.5, this.smoothSpeedKmh * 0.07)
-          : 47 + Math.min(3.2, this.smoothSpeedKmh * 0.045);
+        : mode === 'low'
+          ? 54 + Math.min(4.5, this.smoothSpeedKmh * 0.07)
+          : mode === 'aero'
+            ? 52 + Math.min(4.2, this.smoothSpeedKmh * 0.065)
+            : mode === 'center'
+              ? 48 + Math.min(3.2, this.smoothSpeedKmh * 0.045)
+              : mode === 'drone'
+                ? 45 + Math.min(2.0, this.smoothSpeedKmh * 0.03)
+                : 46 + Math.min(3.0, this.smoothSpeedKmh * 0.045);
 
     if (Math.abs(this.camera.fov - targetFov) > 0.03) {
       this.camera.fov = expDamp(this.camera.fov, targetFov, 4.2, dtSec);
@@ -391,35 +427,101 @@ export class World3DEngine {
         riderY + frame.tangent.y * 24 + frame.up.y * 1.12,
         riderZ + frame.tangent.z * 24 + frame.up.z * 1.12,
       );
+    } else if (mode === 'center') {
+      // Elevated symmetrical dead-center rear view directly behind the rider so road ahead is wide open
+      this.desiredCamPos.set(
+        riderX - frame.tangent.x * 3.45 + frame.up.x * 2.15,
+        riderY - frame.tangent.y * 3.45 + frame.up.y * 2.15,
+        riderZ - frame.tangent.z * 3.45 + frame.up.z * 2.15,
+      );
+      this.desiredLookAt.set(
+        riderX + frame.tangent.x * 20 + frame.up.x * 1.15,
+        riderY + frame.tangent.y * 20 + frame.up.y * 1.15,
+        riderZ + frame.tangent.z * 20 + frame.up.z * 1.15,
+      );
+    } else if (mode === 'high') {
+      // High rear broadcast peloton view for reading upcoming climbs & sweeping curves
+      this.desiredCamPos.set(
+        riderX - frame.tangent.x * 5.2 + frame.up.x * 3.25,
+        riderY - frame.tangent.y * 5.2 + frame.up.y * 3.25,
+        riderZ - frame.tangent.z * 5.2 + frame.up.z * 3.25,
+      );
+      this.desiredLookAt.set(
+        riderX + frame.tangent.x * 26 + frame.up.x * 1.05,
+        riderY + frame.tangent.y * 26 + frame.up.y * 1.05,
+        riderZ + frame.tangent.z * 26 + frame.up.z * 1.05,
+      );
+    } else if (mode === 'low') {
+      // Dramatic low rear-wheel & drivetrain pro angle
+      this.desiredCamPos.set(
+        riderX - frame.tangent.x * 1.95 + frame.right.x * 0.56 + frame.up.x * 0.58,
+        riderY - frame.tangent.y * 1.95 + frame.right.y * 0.56 + frame.up.y * 0.58,
+        riderZ - frame.tangent.z * 1.95 + frame.right.z * 0.56 + frame.up.z * 0.58,
+      );
+      this.desiredLookAt.set(
+        riderX + frame.tangent.x * 10 - frame.right.x * 0.08 + frame.up.x * 0.96,
+        riderY + frame.tangent.y * 10 - frame.right.y * 0.08 + frame.up.y * 0.96,
+        riderZ + frame.tangent.z * 10 - frame.right.z * 0.08 + frame.up.z * 0.96,
+      );
     } else if (mode === 'side') {
       this.desiredCamPos.set(
         riderX + frame.right.x * 3.55 + frame.tangent.x * 0.35 + frame.up.x * 1.32,
         riderY + frame.right.y * 3.55 + frame.tangent.y * 0.35 + frame.up.y * 1.32,
         riderZ + frame.right.z * 3.55 + frame.tangent.z * 0.35 + frame.up.z * 1.32,
       );
-      this.desiredLookAt.set(riderX, riderY + 0.94, riderZ);
+      this.desiredLookAt.set(
+        riderX + frame.up.x * 0.94,
+        riderY + frame.up.y * 0.94,
+        riderZ + frame.up.z * 0.94,
+      );
+    } else if (mode === 'front') {
+      // Broadcast moto front-facing camera looking back at the rider
+      this.desiredCamPos.set(
+        riderX + frame.tangent.x * 3.35 + frame.right.x * 0.38 + frame.up.x * 1.38,
+        riderY + frame.tangent.y * 3.35 + frame.right.y * 0.38 + frame.up.y * 1.38,
+        riderZ + frame.tangent.z * 3.35 + frame.right.z * 0.38 + frame.up.z * 1.38,
+      );
+      this.desiredLookAt.set(
+        riderX - frame.tangent.x * 1.5 + frame.up.x * 1.08,
+        riderY - frame.tangent.y * 1.5 + frame.up.y * 1.08,
+        riderZ - frame.tangent.z * 1.5 + frame.up.z * 1.08,
+      );
+    } else if (mode === 'drone') {
+      // Sweeping elevated helicopter/drone aerial angle showcasing road, cliffs & highland horizon
+      const drift = Math.sin(this.elapsedSec * 0.18) * 1.4;
+      const lat = 5.2 + drift;
+      this.desiredCamPos.set(
+        riderX - frame.tangent.x * 8.5 - frame.right.x * lat + frame.up.x * 7.8,
+        riderY - frame.tangent.y * 8.5 - frame.right.y * lat + frame.up.y * 7.8,
+        riderZ - frame.tangent.z * 8.5 - frame.right.z * lat + frame.up.z * 7.8,
+      );
+      this.desiredLookAt.set(
+        riderX + frame.tangent.x * 14 + frame.up.x * 1.1,
+        riderY + frame.tangent.y * 14 + frame.up.y * 1.1,
+        riderZ + frame.tangent.z * 14 + frame.up.z * 1.1,
+      );
     } else if (mode === 'aero') {
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 2.6 + frame.right.x * 0.7 + frame.up.x * 1.24,
-        riderY - frame.tangent.y * 2.6 + frame.right.y * 0.7 + frame.up.y * 1.24,
-        riderZ - frame.tangent.z * 2.6 + frame.right.z * 0.7 + frame.up.z * 1.24,
+        riderX - frame.tangent.x * 2.55 + frame.right.x * 0.68 + frame.up.x * 1.24,
+        riderY - frame.tangent.y * 2.55 + frame.right.y * 0.68 + frame.up.y * 1.24,
+        riderZ - frame.tangent.z * 2.55 + frame.right.z * 0.68 + frame.up.z * 1.24,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 13 + frame.up.x * 1.04,
-        riderY + frame.tangent.y * 13 + frame.up.y * 1.04,
-        riderZ + frame.tangent.z * 13 + frame.up.z * 1.04,
+        riderX + frame.tangent.x * 13 + frame.up.x * 1.02,
+        riderY + frame.tangent.y * 13 + frame.up.y * 1.02,
+        riderZ + frame.tangent.z * 13 + frame.up.z * 1.02,
       );
     } else {
-      // Cinematic 3/4 rear-left chase framing
+      // Heroic cinematic 3/4 rear-left chase framing (matched to assets/mockup_3d_cyclist.jpg!)
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 3.4 - frame.right.x * 0.55 + frame.up.x * 1.58,
-        riderY - frame.tangent.y * 3.4 - frame.right.y * 0.55 + frame.up.y * 1.58,
-        riderZ - frame.tangent.z * 3.4 - frame.right.z * 0.55 + frame.up.z * 1.58,
+        riderX - frame.tangent.x * 2.95 - frame.right.x * 0.62 + frame.up.x * 1.48,
+        riderY - frame.tangent.y * 2.95 - frame.right.y * 0.62 + frame.up.y * 1.48,
+        riderZ - frame.tangent.z * 2.95 - frame.right.z * 0.62 + frame.up.z * 1.48,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 15 + frame.right.x * 0.32 + frame.up.x * 1.12,
-        riderY + frame.tangent.y * 15 + frame.right.y * 0.32 + frame.up.y * 1.12,
-        riderZ + frame.tangent.z * 15 + frame.right.z * 0.32 + frame.up.z * 1.12,
+        riderX + frame.tangent.x * 16.5 + frame.right.x * 0.48 + frame.up.x * 1.12,
+        riderY + frame.tangent.y * 16.5 + frame.right.y * 0.48 + frame.up.y * 1.12,
+        riderZ + frame.tangent.z * 16.5 + frame.right.z * 0.48 + frame.up.z * 1.12,
       );
     }
 

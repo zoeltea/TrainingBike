@@ -5,7 +5,16 @@ export type PowerSmoothing = '1s' | '3s' | '10s';
 export type CockpitViewMode = '3d' | 'classic';
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type WorldTimeOfDay = 'morning' | 'sunset' | 'night';
-export type CameraAngleMode = 'chase' | 'aero' | 'side' | 'pov';
+export type CameraAngleMode =
+  | 'center'
+  | 'high'
+  | 'chase'
+  | 'aero'
+  | 'low'
+  | 'side'
+  | 'front'
+  | 'pov'
+  | 'drone';
 
 export type SensorRole = 'power' | 'cadence' | 'speed' | 'heartRate' | 'controllable';
 
