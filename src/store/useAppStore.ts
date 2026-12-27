@@ -12,11 +12,19 @@ import type {
   SensorAssignments,
   SensorCapability,
   SensorRole,
+  StravaConnectionConfig,
   TelemetryPoint,
   TrainingPlan,
   Workout,
 } from '../types/cycling';
 import { DEFAULT_RIDER_PROFILE, db, initializeOfflineDatabase } from '../db/database';
+import {
+  buildStravaAuthorizeUrl,
+  exchangeStravaCode,
+  formatAthleteName,
+  hasElectronStravaBridge,
+  uploadActivityRecordToStrava,
+} from '../core/strava/stravaClient';
 import { sensorManager } from '../core/ble/sensorManager';
 import { computeRollingAverage, summarizeActivity } from '../core/analytics';
 import { getRouteStateAtDistance, stepVirtualSpeedKmh } from '../core/physics';
@@ -103,14 +111,23 @@ interface AppState {
   recordedPoints: TelemetryPoint[];
   lastSavedActivityId: string | null;
 
+  // Strava sync state
+  stravaConnecting: boolean;
+  stravaUploadingActivityId: string | null;
+  stravaUploadStage: string;
+
   // Actions
   init: () => Promise<void>;
   setActiveTab: (tab: AppTab) => void;
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   clearToast: () => void;
 
-  // Profile actions
+  // Profile & Strava actions
   updateProfile: (patch: Partial<RiderProfile>) => Promise<void>;
+  saveStravaSettings: (patch: Partial<StravaConnectionConfig>) => Promise<void>;
+  connectStrava: (clientId: string, clientSecret: string) => Promise<void>;
+  disconnectStrava: () => Promise<void>;
+  uploadActivityToStrava: (activityId: string) => Promise<ActivityRecord | null>;
 
   // Workout CRUD
   saveWorkout: (workout: Workout) => Promise<void>;
@@ -213,6 +230,9 @@ export const useAppStore = create<AppState>((set, get) => ({
   telemetry: { ...EMPTY_TELEMETRY },
   recordedPoints: [],
   lastSavedActivityId: null,
+  stravaConnecting: false,
+  stravaUploadingActivityId: null,
+  stravaUploadStage: '',
 
   init: async () => {
     if (get().dbReady) return;
@@ -240,6 +260,55 @@ export const useAppStore = create<AppState>((set, get) => ({
       const updateOnline = () => set({ isOnline: navigator.onLine });
       window.addEventListener('online', updateOnline);
       window.addEventListener('offline', updateOnline);
+
+      // Handle Strava OAuth2 Web redirect callback (?strava_callback=1&code=...)
+      const qs = new URLSearchParams(window.location.search);
+      if (qs.get('strava_callback') === '1') {
+        const code = qs.get('code');
+        const err = qs.get('error');
+        window.history.replaceState({}, '', window.location.pathname);
+        set({ activeTab: 'profile' });
+
+        if (err) {
+          get().showToast(`Otorisasi Strava dibatalkan (${err}).`, 'info');
+        } else if (code) {
+          const savedStrava = profile.strava;
+          if (savedStrava?.clientId && savedStrava?.clientSecret) {
+            set({ stravaConnecting: true });
+            void exchangeStravaCode({
+              clientId: savedStrava.clientId,
+              clientSecret: savedStrava.clientSecret,
+              code,
+            })
+              .then(async (tok) => {
+                const updatedStrava: StravaConnectionConfig = {
+                  ...savedStrava,
+                  accessToken: tok.access_token,
+                  refreshToken: tok.refresh_token,
+                  expiresAt: tok.expires_at,
+                  athleteId: tok.athlete?.id,
+                  athleteName: formatAthleteName(tok.athlete),
+                  athleteAvatarUrl: tok.athlete?.profile_medium || tok.athlete?.profile,
+                  connectedAt: Date.now(),
+                };
+                const updatedProfile: RiderProfile = {
+                  ...get().profile,
+                  strava: updatedStrava,
+                  updatedAt: Date.now(),
+                };
+                await db.profiles.put(updatedProfile);
+                set({ profile: updatedProfile, stravaConnecting: false });
+                get().showToast(`Berhasil terhubung ke Strava (${updatedStrava.athleteName})!`, 'success');
+              })
+              .catch((e) => {
+                set({ stravaConnecting: false });
+                get().showToast(e instanceof Error ? e.message : 'Gagal menghubungkan Strava.', 'error');
+              });
+          } else {
+            get().showToast('Client ID/Secret Strava belum tersimpan. Isi lalu coba hubungkan lagi.', 'error');
+          }
+        }
+      }
     }
 
     if (!sensorUnsubscribe) {
@@ -302,6 +371,151 @@ export const useAppStore = create<AppState>((set, get) => ({
       powerSmoothing: updated.defaultSmoothing,
     });
     get().showToast('Profil pengendara disimpan secara offline.', 'success');
+  },
+
+  saveStravaSettings: async (patch) => {
+    const prev = get().profile.strava ?? {
+      clientId: '',
+      clientSecret: '',
+      accessToken: '',
+      refreshToken: '',
+      expiresAt: 0,
+      autoUploadOnSave: false,
+      uploadAsVirtualRide: true,
+    };
+    const nextStrava: StravaConnectionConfig = { ...prev, ...patch };
+    const updated: RiderProfile = {
+      ...get().profile,
+      strava: nextStrava,
+      updatedAt: Date.now(),
+    };
+    await db.profiles.put(updated);
+    set({ profile: updated });
+  },
+
+  connectStrava: async (clientId, clientSecret) => {
+    const cleanId = clientId.trim();
+    const cleanSecret = clientSecret.trim();
+    if (!cleanId || !cleanSecret) {
+      get().showToast('Masukkan Strava Client ID dan Client Secret terlebih dahulu.', 'error');
+      return;
+    }
+
+    await get().saveStravaSettings({ clientId: cleanId, clientSecret: cleanSecret });
+
+    if (hasElectronStravaBridge()) {
+      set({ stravaConnecting: true });
+      try {
+        const { code } = await window.trainingBikeDesktop!.strava!.startOAuth(cleanId);
+        const tok = await exchangeStravaCode({
+          clientId: cleanId,
+          clientSecret: cleanSecret,
+          code,
+        });
+        const prev = get().profile.strava;
+        const connected: StravaConnectionConfig = {
+          clientId: cleanId,
+          clientSecret: cleanSecret,
+          accessToken: tok.access_token,
+          refreshToken: tok.refresh_token,
+          expiresAt: tok.expires_at,
+          athleteId: tok.athlete?.id,
+          athleteName: formatAthleteName(tok.athlete),
+          athleteAvatarUrl: tok.athlete?.profile_medium || tok.athlete?.profile,
+          autoUploadOnSave: prev?.autoUploadOnSave ?? false,
+          uploadAsVirtualRide: prev?.uploadAsVirtualRide ?? true,
+          connectedAt: Date.now(),
+        };
+        await get().saveStravaSettings(connected);
+        set({ stravaConnecting: false });
+        get().showToast(`Terhubung ke Strava sebagai ${connected.athleteName}!`, 'success');
+      } catch (err) {
+        set({ stravaConnecting: false });
+        get().showToast(err instanceof Error ? err.message : 'Gagal menghubungkan akun Strava.', 'error');
+      }
+      return;
+    }
+
+    // Web browser flow: redirect to Strava OAuth & return to localhost/?strava_callback=1
+    if (typeof window !== 'undefined') {
+      const redirectUri = `${window.location.origin}${window.location.pathname}?strava_callback=1`;
+      window.location.href = buildStravaAuthorizeUrl(cleanId, redirectUri);
+    }
+  },
+
+  disconnectStrava: async () => {
+    const prev = get().profile.strava;
+    await get().saveStravaSettings({
+      clientId: prev?.clientId ?? '',
+      clientSecret: prev?.clientSecret ?? '',
+      accessToken: '',
+      refreshToken: '',
+      expiresAt: 0,
+      athleteId: undefined,
+      athleteName: undefined,
+      athleteAvatarUrl: undefined,
+      connectedAt: undefined,
+    });
+    get().showToast('Koneksi Strava diputuskan.', 'info');
+  },
+
+  uploadActivityToStrava: async (activityId) => {
+    const state = get();
+    const strava = state.profile.strava;
+    if (!strava?.accessToken || !strava?.refreshToken) {
+      get().showToast('Akun Strava belum terhubung. Hubungkan dulu di tab Profil.', 'error');
+      return null;
+    }
+
+    const act = (await db.activities.get(activityId)) ?? state.activities.find((a) => a.id === activityId);
+    if (!act) {
+      get().showToast('Aktivitas tidak ditemukan.', 'error');
+      return null;
+    }
+
+    set({ stravaUploadingActivityId: activityId, stravaUploadStage: 'Menyiapkan upload Strava...' });
+    try {
+      const result = await uploadActivityRecordToStrava(act, strava, (stage) => {
+        set({ stravaUploadStage: stage });
+      });
+
+      if (result.tokenRefreshed) {
+        await get().saveStravaSettings(result.updatedConfig);
+      }
+
+      const updatedAct: ActivityRecord = {
+        ...act,
+        stravaUploadId: result.uploadId,
+        stravaActivityId: result.activityId,
+        stravaUrl: result.stravaUrl,
+        stravaUploadedAt: Date.now(),
+        stravaUploadError: undefined,
+      };
+      await db.activities.put(updatedAct);
+      const activities = await db.activities.orderBy('startedAt').reverse().toArray();
+      set({
+        activities,
+        stravaUploadingActivityId: null,
+        stravaUploadStage: '',
+      });
+      get().showToast(`Berhasil diunggah ke Strava! (${updatedAct.title})`, 'success');
+      return updatedAct;
+    } catch (err) {
+      const msg = err instanceof Error ? err.message : 'Gagal mengunggah aktivitas ke Strava.';
+      const failedAct: ActivityRecord = {
+        ...act,
+        stravaUploadError: msg,
+      };
+      await db.activities.put(failedAct);
+      const activities = await db.activities.orderBy('startedAt').reverse().toArray();
+      set({
+        activities,
+        stravaUploadingActivityId: null,
+        stravaUploadStage: '',
+      });
+      get().showToast(msg, 'error');
+      return null;
+    }
   },
 
   saveWorkout: async (workout) => {
@@ -1009,6 +1223,13 @@ export const useAppStore = create<AppState>((set, get) => ({
     });
 
     get().showToast(planToastMsg ?? `Aktivitas "${record.title}" disimpan offline!`, 'success');
+
+    // Optional Auto-Upload to Strava in background when connected & online
+    const latestStrava = get().profile.strava;
+    if (latestStrava?.autoUploadOnSave && latestStrava.refreshToken && get().isOnline) {
+      void get().uploadActivityToStrava(record.id);
+    }
+
     return record;
   },
 

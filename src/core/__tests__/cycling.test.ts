@@ -37,6 +37,12 @@ import {
   solveCyclistLegIK2D,
 } from '../world3d/kinematics';
 import {
+  buildNearbyRiderEntries,
+  createInitialBotStates,
+  getBotCountForDensity,
+  stepBotStates,
+} from '../world3d/botPeloton3d';
+import {
   appendJunctionToFreeRideRoute,
   createOfflineFreeRideRoute,
   getOutgoingJunctionChoices,
@@ -49,6 +55,13 @@ import {
   generateTrainingPlan,
   getPlanCompletionStats,
 } from '../plans/planEngine';
+import {
+  buildStravaAuthorizeUrl,
+  buildStravaUploadDescription,
+  formatAthleteName,
+  isStravaTokenExpired,
+  uint8ArrayToBase64,
+} from '../strava/stravaClient';
 import type { ActivityRecord } from '../../types/cycling';
 
 describe('BLE GATT Parsers & FTMS Encoders', () => {
@@ -479,6 +492,80 @@ describe('3D World Kinematics, Gradient Colors, Free Ride Open Map & Offline Map
     expect(imported.length).toBe(1);
     expect(imported[0].name).toBe(route.name);
   });
+
+  it('simulates AI bot peloton & pacers with grade physics, oncoming traffic, lateral passing, and nearby leaderboard', () => {
+    expect(getBotCountForDensity('off', 'high')).toBe(0);
+    expect(getBotCountForDensity('light', 'high')).toBe(4);
+    expect(getBotCountForDensity('medium', 'high')).toBe(8);
+    expect(getBotCountForDensity('peloton', 'high')).toBe(14);
+    expect(getBotCountForDensity('peloton', 'low')).toBe(5);
+
+    const bots = createInitialBotStates(500, 13200, false, 8);
+    expect(bots.length).toBe(8);
+    const pacer = bots.find((b) => b.profile.role === 'pacer')!;
+    const oncoming = bots.find((b) => b.profile.role === 'oncoming')!;
+    expect(pacer).toBeDefined();
+    expect(oncoming).toBeDefined();
+
+    const pacerStart = pacer.distanceM;
+    const oncomingStart = oncoming.distanceM;
+
+    // Step 2 seconds first to confirm oncoming descends in -distance before passing behind player
+    for (let s = 0; s < 20; s++) {
+      stepBotStates(bots, {
+        dtSec: 0.1,
+        elapsedSec: s * 0.1,
+        playerDistanceM: 500 + s * 0.4,
+        playerLaneM: 1.12,
+        totalDistanceM: 13200,
+        loopable: false,
+        sampleGradeAt: () => 6.0,
+      });
+    }
+    expect(oncoming.distanceM).toBeLessThan(oncomingStart - 20);
+    expect(oncoming.laneOffsetM).toBeLessThan(-0.8);
+
+    // Continue to 10 seconds total: pacer climbs steadily & oncoming recycles cleanly ahead once past camera!
+    for (let s = 20; s < 100; s++) {
+      stepBotStates(bots, {
+        dtSec: 0.1,
+        elapsedSec: s * 0.1,
+        playerDistanceM: 500 + s * 0.4,
+        playerLaneM: 1.12,
+        totalDistanceM: 13200,
+        loopable: false,
+        sampleGradeAt: () => 6.0,
+      });
+    }
+
+    // Same-direction pacer advances forward, slower on 6% climb than on flat
+    expect(pacer.distanceM).toBeGreaterThan(pacerStart + 20);
+    expect(pacer.speedKmh).toBeLessThan(24);
+    // Oncoming rider passed behind player and recycled ahead to keep the road lively
+    expect(oncoming.distanceM).toBeGreaterThan(540);
+    expect(oncoming.laneOffsetM).toBeLessThan(-0.8);
+
+    // Nearby riders leaderboard includes player + nearest same-direction bots sorted furthest ahead -> behind
+    const nearby = buildNearbyRiderEntries(
+      bots,
+      {
+        name: 'Arya',
+        distanceM: 540,
+        speedKmh: 16,
+        powerW: 210,
+        weightKg: 70,
+        jerseyColor: '#f05423',
+      },
+      13200,
+      false,
+      5,
+    );
+    expect(nearby.some((n) => n.isPlayer)).toBe(true);
+    expect(nearby.every((n) => n.role !== 'oncoming')).toBe(true);
+    for (let i = 1; i < nearby.length; i++) {
+      expect(nearby[i - 1].deltaM).toBeGreaterThanOrEqual(nearby[i].deltaM);
+    }
+  });
 });
 
 describe('Training Plan Engine (1-6 Months, Monthly FTP Test) & Expanded 28-Workout Library', () => {
@@ -597,5 +684,63 @@ describe('Training Plan Engine (1-6 Months, Monthly FTP Test) & Expanded 28-Work
       expect(testSess).toBeDefined();
       expect(testSess!.workoutId).toBe('preset-ftp-20min-test');
     }
+  });
+});
+
+describe('Strava OAuth2 & GPS .FIT Upload Helpers', () => {
+  it('encodes GPS coordinates in Garmin .FIT v2.0 binary with valid header & file CRC-16', () => {
+    const gpsPoints = Array.from({ length: 30 }, (_, i) => ({
+      timestamp: 1735000000000 + i * 1000,
+      elapsedSec: i + 1,
+      powerW: 215,
+      cadenceRpm: 88,
+      heartRateBpm: 152,
+      speedKmh: 22.5,
+      distanceM: (i + 1) * 6.25,
+      elevationM: 760 + i * 0.6,
+      gradePct: 5.5,
+      lat: -6.898 + i * 0.0001,
+      lon: 107.599 + i * 0.00005,
+    }));
+
+    const summary = summarizeActivity(gpsPoints, 220, 188);
+    const act: ActivityRecord = {
+      id: 'act-strava-gps',
+      title: 'SIM: RSHS Bandung → Lembang',
+      mode: 'sim',
+      routeName: 'RSHS Bandung → Lembang',
+      startedAt: 1735000000000,
+      endedAt: 1735000030000,
+      ftpAtRide: 220,
+      summary,
+      points: gpsPoints,
+    };
+
+    const fit = exportActivityToFit(act);
+    expect(fit[0]).toBe(14);
+    expect(String.fromCharCode(fit[8], fit[9], fit[10], fit[11])).toBe('.FIT');
+    expect(fit[12] | (fit[13] << 8)).toBe(computeFitCrc(fit, 0, 12));
+    expect(fit[fit.length - 2] | (fit[fit.length - 1] << 8)).toBe(computeFitCrc(fit, 0, fit.length - 2));
+
+    // Base64 conversion preserves binary roundtrip
+    const b64 = uint8ArrayToBase64(fit);
+    expect(b64.length).toBeGreaterThan(100);
+    expect(Buffer.from(b64, 'base64').byteLength).toBe(fit.byteLength);
+
+    // Description & OAuth helpers
+    const desc = buildStravaUploadDescription(act);
+    expect(desc).toContain('TrainingBike 3D');
+    expect(desc).toContain('Avg 215 W');
+    expect(desc).toContain('RSHS Bandung');
+
+    const authUrl = buildStravaAuthorizeUrl('123456', 'http://localhost:17421/strava/callback');
+    expect(authUrl).toContain('https://www.strava.com/oauth/authorize?');
+    expect(authUrl).toContain('client_id=123456');
+    expect(authUrl).toContain('scope=activity%3Awrite%2Cread');
+
+    expect(isStravaTokenExpired(1000, 1000)).toBe(true);
+    expect(isStravaTokenExpired(1200, 1000)).toBe(true); // within 5m safety window
+    expect(isStravaTokenExpired(2000, 1000)).toBe(false);
+    expect(formatAthleteName({ id: 9, firstname: 'Zul', lastname: 'Yatman' })).toBe('Zul Yatman');
   });
 });

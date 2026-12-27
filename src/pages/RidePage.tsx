@@ -335,6 +335,7 @@ export function RidePage() {
           onChangeCamera={setCameraMode}
           onChangeTimeOfDay={(worldTimeOfDay) => void updateProfile({ worldTimeOfDay })}
           onChangeQuality={(graphicsQuality) => void updateProfile({ graphicsQuality })}
+          onChangeBotDensity={(botDensity) => void updateProfile({ botDensity })}
           onChangeSmoothing={setPowerSmoothing}
           onAdjustBias={adjustIntensityBias}
           onSkipBlock={skipWorkoutBlock}

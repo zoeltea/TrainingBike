@@ -23,8 +23,10 @@ import {
   Sun,
   Sunrise,
   TrendingUp,
+  Users,
 } from 'lucide-react';
 import type {
+  BotPelotonDensity,
   CameraAngleMode,
   GraphicsQuality,
   LiveTelemetry,
@@ -36,6 +38,7 @@ import type {
   Workout,
   WorldTimeOfDay,
 } from '../types/cycling';
+import type { NearbyRiderEntry } from '../core/world3d/botPeloton3d';
 import type { WorkoutPlaybackSnapshot } from '../core/workout/engine';
 import type { RouteState } from '../core/physics';
 import type { JunctionChoice } from '../core/routes/openMapGraph';
@@ -67,6 +70,7 @@ interface ImmersiveCockpit3DProps {
   onChangeCamera: (mode: CameraAngleMode) => void;
   onChangeTimeOfDay: (t: WorldTimeOfDay) => void;
   onChangeQuality: (q: GraphicsQuality) => void;
+  onChangeBotDensity: (d: BotPelotonDensity) => void;
   onChangeSmoothing: (sm: PowerSmoothing) => void;
   onAdjustBias: (delta: number) => void;
   onSkipBlock: (dir: 1 | -1) => void;
@@ -91,6 +95,13 @@ const CAMERA_OPTIONS: Array<{ id: CameraAngleMode; label: string; keyHint: strin
   { id: 'drone', label: 'Drone', keyHint: '9' },
 ];
 
+const BOT_DENSITY_OPTIONS: Array<{ id: BotPelotonDensity; label: string; title: string }> = [
+  { id: 'off', label: 'Off', title: 'Tanpa bot (solo)' },
+  { id: 'light', label: '4', title: '4 Pesepeda Bot (Ringan)' },
+  { id: 'medium', label: '8', title: '8 Pesepeda Bot + Pacer' },
+  { id: 'peloton', label: '14', title: '14 Pesepeda Peloton Ramai' },
+];
+
 export function ImmersiveCockpit3D({
   profile,
   rideMode,
@@ -111,6 +122,7 @@ export function ImmersiveCockpit3D({
   onChangeCamera,
   onChangeTimeOfDay,
   onChangeQuality,
+  onChangeBotDensity,
   onChangeSmoothing,
   onAdjustBias,
   onSkipBlock,
@@ -129,9 +141,12 @@ export function ImmersiveCockpit3D({
   const [showMiniMap, setShowMiniMap] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
   );
+  const [showNearbyPanel, setShowNearbyPanel] = useState(true);
+  const [nearbyRiders, setNearbyRiders] = useState<NearbyRiderEntry[]>([]);
 
   const quality: GraphicsQuality = profile.graphicsQuality ?? 'medium';
   const timeOfDay: WorldTimeOfDay = profile.worldTimeOfDay ?? 'morning';
+  const botDensity: BotPelotonDensity = profile.botDensity ?? 'medium';
   const jerseyColor = profile.jerseyColor ?? '#f05423';
   const bikeColor = profile.bikeColor ?? '#1b1d22';
 
@@ -385,6 +400,21 @@ export function ImmersiveCockpit3D({
         </>
       )}
 
+      {showMapButton && hudVisible && botDensity !== 'off' && (
+        <button
+          onClick={() => setShowNearbyPanel((v) => !v)}
+          className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors shadow-lg ${
+            showNearbyPanel
+              ? 'bg-[#1a1d22]/94 border-white/15 text-[#f4f4f2]'
+              : 'bg-[#101215]/90 border-white/10 text-[#8c919a] hover:text-[#f4f4f2]'
+          }`}
+          title={showNearbyPanel ? 'Sembunyikan Daftar Pesepeda Sekitar' : 'Tampilkan Pesepeda Sekitar'}
+        >
+          <Users className="w-3.5 h-3.5 text-[#f05423]" />
+          <span className="hidden @[560px]:inline">Riders</span>
+        </button>
+      )}
+
       {showMapButton && hudVisible && (
         <button
           onClick={() => setShowMiniMap((v) => !v)}
@@ -423,6 +453,58 @@ export function ImmersiveCockpit3D({
       </button>
     </div>
   );
+
+  // Reusable Zwift-style "Riders Nearby" live gap leaderboard
+  const renderNearbyCard = () => {
+    if (botDensity === 'off' || !showNearbyPanel || nearbyRiders.length === 0) return null;
+    return (
+      <div className="w-full rounded-lg bg-[#101215]/90 border border-white/10 overflow-hidden shadow-xl pointer-events-auto">
+        <div className="px-2.5 py-1 border-b border-white/[0.07] flex items-center justify-between text-[9px] font-mono uppercase tracking-[0.12em] text-[#8c919a]">
+          <span className="inline-flex items-center gap-1">
+            <Users className="w-3 h-3 text-[#f05423]" /> Riders Nearby
+          </span>
+          <span>{nearbyRiders.length - 1} bots</span>
+        </div>
+        <div className="divide-y divide-white/[0.05] text-[10px]">
+          {nearbyRiders.map((r) => (
+            <div
+              key={r.id}
+              className={`px-2.5 py-1 flex items-center justify-between gap-1.5 ${
+                r.isPlayer ? 'bg-[#f05423]/18 text-[#f4f4f2] font-semibold' : 'text-[#c7cbd1]'
+              }`}
+            >
+              <div className="flex items-center gap-1.5 min-w-0">
+                <span
+                  className="w-2 h-2 rounded-full shrink-0"
+                  style={{ backgroundColor: r.jerseyColor }}
+                />
+                <span className="truncate">
+                  {r.role === 'pacer' ? '⚡ ' : ''}
+                  {r.isPlayer ? `${r.name} (You)` : r.name}
+                </span>
+              </div>
+              <div className="flex items-center gap-2 font-mono tabular-nums shrink-0 text-[9.5px]">
+                <span className={r.role === 'pacer' ? 'text-amber-400' : 'text-[#8c919a]'}>
+                  {r.wPerKg.toFixed(1)}
+                </span>
+                <span
+                  className={`min-w-[36px] text-right ${
+                    r.isPlayer
+                      ? 'text-[#f05423]'
+                      : r.deltaM > 0
+                        ? 'text-emerald-400'
+                        : 'text-sky-400'
+                  }`}
+                >
+                  {r.isPlayer ? 'NOW' : `${r.deltaM > 0 ? '+' : ''}${r.deltaM}m`}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+      </div>
+    );
+  };
 
   // Reusable Desktop/Tablet Precision Telemetry Card
   const renderTelemetryCard = () => (
@@ -538,8 +620,12 @@ export function ImmersiveCockpit3D({
         quality={quality}
         timeOfDay={timeOfDay}
         cameraMode={cameraMode}
+        botDensity={botDensity}
         jerseyColor={jerseyColor}
         bikeColor={bikeColor}
+        riderName={profile.name}
+        weightKg={profile.weightKg}
+        onNearbyRiders={setNearbyRiders}
       />
 
       {/* STRUCTURED NON-OVERLAPPING RESPONSIVE HUD SHELL */}
@@ -659,6 +745,7 @@ export function ImmersiveCockpit3D({
                     />
                   </div>
                 )}
+                {!showMiniMap && <div className="w-[208px]">{renderNearbyCard()}</div>}
               </div>
             </div>
 
@@ -670,7 +757,7 @@ export function ImmersiveCockpit3D({
               {/* Col 2: Gradient & ERG Interval Bar (strictly bounded inside center grid track) */}
               <div className="min-w-0 justify-self-center max-w-full">{renderGradientBlock(false)}</div>
 
-              {/* Col 3: Fullscreen Actions + Collapsible PiP Mini-Map */}
+              {/* Col 3: Fullscreen Actions + Collapsible PiP Mini-Map + Riders Nearby */}
               <div className="min-w-0 flex flex-col items-end gap-2">
                 {renderTopActions(true)}
                 {showMiniMap && (
@@ -685,6 +772,7 @@ export function ImmersiveCockpit3D({
                     />
                   </div>
                 )}
+                {renderNearbyCard()}
               </div>
             </div>
           </div>
@@ -800,6 +888,25 @@ export function ImmersiveCockpit3D({
                             </button>
                           );
                         })}
+                      </div>
+
+                      {/* AI Bot Peloton Density Selector */}
+                      <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06] font-mono text-[10px]">
+                        <Users className="w-3 h-3 text-[#f05423] mx-1 shrink-0" />
+                        {BOT_DENSITY_OPTIONS.map((opt) => (
+                          <button
+                            key={opt.id}
+                            onClick={() => onChangeBotDensity(opt.id)}
+                            className={`px-1.5 py-0.5 rounded-sm cursor-pointer transition-colors ${
+                              botDensity === opt.id
+                                ? 'bg-[#2a2f38] text-[#f4f4f2]'
+                                : 'text-[#6c727c] hover:text-[#c7cbd1]'
+                            }`}
+                            title={opt.title}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
                       </div>
 
                       <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06] font-mono text-[10px]">

@@ -10,4 +10,12 @@ contextBridge.exposeInMainWorld('trainingBikeDesktop', {
   },
   selectBleDevice: (deviceId) => ipcRenderer.send('ble:select-device', deviceId),
   cancelBleSelection: () => ipcRenderer.send('ble:cancel-selection'),
+  strava: {
+    getCallbackUrl: () => ipcRenderer.invoke('strava:get-callback-url'),
+    startOAuth: (clientId) => ipcRenderer.invoke('strava:start-oauth', clientId),
+    exchangeToken: (params) => ipcRenderer.invoke('strava:exchange-token', params),
+    refreshToken: (params) => ipcRenderer.invoke('strava:refresh-token', params),
+    uploadFit: (params) => ipcRenderer.invoke('strava:upload-fit', params),
+    pollUpload: (params) => ipcRenderer.invoke('strava:poll-upload', params),
+  },
 });

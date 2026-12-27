@@ -42,6 +42,11 @@ class BinaryWriter {
     this.chunks.push(n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >> 24) & 0xff);
   }
 
+  s32(v: number): void {
+    const n = v | 0;
+    this.chunks.push(n & 0xff, (n >> 8) & 0xff, (n >> 16) & 0xff, (n >> 24) & 0xff);
+  }
+
   ascii(str: string): void {
     for (let i = 0; i < str.length; i++) {
       this.chunks.push(str.charCodeAt(i) & 0xff);
@@ -57,10 +62,14 @@ function toFitTimestamp(unixMs: number): number {
   return Math.max(0, Math.floor(unixMs / 1000) - FIT_EPOCH_UNIX_SEC);
 }
 
+function degreesToFitSemicircles(deg: number): number {
+  return Math.round(deg * (2147483648 / 180));
+}
+
 /**
  * Pure TypeScript Garmin FIT v2.0 binary activity encoder (100% offline, zero dependencies).
- * Encodes FileId (0), Event (21), Record (20) 1Hz points, Lap (19), Session (18), and Activity (34)
- * with valid 14-byte header CRC and trailing file CRC-16.
+ * Encodes FileId (0), Event (21), Record (20) 1Hz points (including GPS semicircles when present),
+ * Lap (19), Session (18), and Activity (34) with valid 14-byte header CRC and trailing file CRC-16.
  */
 export function exportActivityToFit(activity: ActivityRecord): Uint8Array {
   const data = new BinaryWriter();
@@ -110,20 +119,40 @@ export function exportActivityToFit(activity: ActivityRecord): Uint8Array {
   data.u8(0);
   data.u8(0);
 
+  const hasGps = activity.points.some(
+    (p) => typeof p.lat === 'number' && typeof p.lon === 'number' && Number.isFinite(p.lat) && Number.isFinite(p.lon),
+  );
+
   // 3. Record Messages (Global 20, Local 2)
-  writeDef(2, 20, [
+  const recordFields: Array<[number, number, number]> = [
     [253, 4, 0x86], // timestamp (s since FIT epoch)
+    ...(hasGps
+      ? ([
+          [0, 4, 0x85], // position_lat (sint32 semicircles)
+          [1, 4, 0x85], // position_long (sint32 semicircles)
+        ] as Array<[number, number, number]>)
+      : []),
     [2, 2, 0x84], // altitude: (alt_m + 500) * 5
     [3, 1, 0x02], // heart_rate (bpm, 0xFF invalid)
     [4, 1, 0x02], // cadence (rpm, 0xFF invalid)
     [5, 4, 0x86], // distance (m * 100)
     [6, 2, 0x84], // speed (m/s * 1000)
     [7, 2, 0x84], // power (watts)
-  ]);
+  ];
+  writeDef(2, 20, recordFields);
 
   for (const p of activity.points) {
     data.u8(0x02);
     data.u32(toFitTimestamp(p.timestamp));
+    if (hasGps) {
+      if (typeof p.lat === 'number' && typeof p.lon === 'number' && Number.isFinite(p.lat) && Number.isFinite(p.lon)) {
+        data.s32(degreesToFitSemicircles(p.lat));
+        data.s32(degreesToFitSemicircles(p.lon));
+      } else {
+        data.s32(0x7fffffff); // FIT sint32 invalid sentinel
+        data.s32(0x7fffffff);
+      }
+    }
     const altEncoded = Math.max(0, Math.min(65534, Math.round((p.elevationM + 500) * 5)));
     data.u16(altEncoded);
     data.u8(p.heartRateBpm > 0 ? Math.min(254, Math.round(p.heartRateBpm)) : 0xff);
@@ -193,7 +222,7 @@ export function exportActivityToFit(activity: ActivityRecord): Uint8Array {
   data.u32(endFitTs);
   data.u32(startFitTs);
   data.u8(2); // cycling
-  data.u8(6); // indoor_cycling
+  data.u8(hasGps ? 58 : 6); // 58 = virtual_activity (shows map on Strava!), 6 = indoor_cycling
   data.u32(elapsedMs);
   data.u32(elapsedMs);
   data.u32(distCm);

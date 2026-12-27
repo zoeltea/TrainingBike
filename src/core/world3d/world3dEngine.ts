@@ -1,6 +1,7 @@
 import * as THREE from 'three';
 import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
+  BotPelotonDensity,
   CameraAngleMode,
   GraphicsQuality,
   Route,
@@ -9,6 +10,11 @@ import type {
 import { buildRoad3DVisual, type Road3DVisual } from './routeTo3dSpline';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
 import { buildEnvironment3D, type Environment3D } from './environment3d';
+import {
+  createBotPeloton3D,
+  type BotPeloton3D,
+  type NearbyRiderEntry,
+} from './botPeloton3d';
 import { computeRightHandedForwardBasis } from './kinematics';
 import { getPowerZoneForWatts } from '../zones';
 
@@ -26,8 +32,11 @@ export interface World3DConfig {
   quality: GraphicsQuality;
   timeOfDay: WorldTimeOfDay;
   cameraMode: CameraAngleMode;
+  botDensity: BotPelotonDensity;
   jerseyColor: string;
   bikeColor: string;
+  riderName?: string;
+  weightKg?: number;
 }
 
 function expDamp(current: number, target: number, lambda: number, dtSec: number): number {
@@ -65,6 +74,9 @@ export class World3DEngine {
 
   private road: Road3DVisual | null = null;
   private env: Environment3D | null = null;
+  private bots: BotPeloton3D | null = null;
+  private onNearbyRiders?: (entries: NearbyRiderEntry[]) => void;
+  private lastNearbyEmitSec = -10;
   private activeRouteId = '';
 
   private config: World3DConfig;
@@ -106,9 +118,15 @@ export class World3DEngine {
   private onContextLostBound: (e: Event) => void;
   private onContextRestoredBound: () => void;
 
-  constructor(canvas: HTMLCanvasElement, initialRoute: Route, config: World3DConfig) {
+  constructor(
+    canvas: HTMLCanvasElement,
+    initialRoute: Route,
+    config: World3DConfig,
+    onNearbyRiders?: (entries: NearbyRiderEntry[]) => void,
+  ) {
     this.canvas = canvas;
     this.config = { ...config };
+    this.onNearbyRiders = onNearbyRiders;
     this.lastTelemetryRecvMs = performance.now();
 
     this.renderer = new THREE.WebGLRenderer({
@@ -183,6 +201,10 @@ export class World3DEngine {
       this.scene.remove(this.env.group);
       this.env.dispose();
     }
+    if (this.bots) {
+      this.scene.remove(this.bots.group);
+      this.bots.dispose();
+    }
 
     const maxAnisotropy = Math.min(8, this.renderer.capabilities.getMaxAnisotropy() || 1);
     this.road = buildRoad3DVisual(route, maxAnisotropy);
@@ -192,9 +214,19 @@ export class World3DEngine {
     this.scene.add(this.env.group);
     this.env.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
 
+    this.bots = createBotPeloton3D(
+      this.road,
+      this.config.botDensity,
+      this.config.quality,
+      this.isSoftwareGl,
+      this.telemetry.distanceM,
+    );
+    this.scene.add(this.bots.group);
+
     this.visualDistanceM = this.telemetry.distanceM;
     this.lastTelemetryDistM = this.telemetry.distanceM;
     this.lastTelemetryRecvMs = performance.now();
+    this.lastNearbyEmitSec = -10;
     this.cameraPosInitialized = false;
     this.riderQuatInitialized = false;
   }
@@ -218,6 +250,7 @@ export class World3DEngine {
       if (distDelta > 45) {
         this.cameraPosInitialized = false;
         this.riderQuatInitialized = false;
+        this.bots?.resetAroundPlayer(this.visualDistanceM);
       }
       if (!next.isRunning) {
         this.smoothSpeedKmh = next.speedKmh;
@@ -232,6 +265,7 @@ export class World3DEngine {
   updateConfig(patch: Partial<World3DConfig>): void {
     const prevQuality = this.config.quality;
     const prevTime = this.config.timeOfDay;
+    const prevBots = this.config.botDensity;
     this.config = { ...this.config, ...patch };
 
     if (patch.jerseyColor || patch.bikeColor) {
@@ -239,6 +273,18 @@ export class World3DEngine {
     }
     if (patch.quality && patch.quality !== prevQuality) {
       this.applyQuality(this.config.quality);
+    }
+    if (
+      (patch.botDensity && patch.botDensity !== prevBots) ||
+      (patch.quality && patch.quality !== prevQuality)
+    ) {
+      this.bots?.setDensity(
+        this.config.botDensity,
+        this.config.quality,
+        this.isSoftwareGl,
+        this.visualDistanceM,
+      );
+      this.lastNearbyEmitSec = -10;
     }
     if (
       (patch.timeOfDay && patch.timeOfDay !== prevTime) ||
@@ -395,6 +441,32 @@ export class World3DEngine {
 
     this.road.updateChevrons(this.visualDistanceM, this.elapsedSec);
     this.env.updateCenter(riderX, riderY, riderZ);
+
+    // Update AI Bot Peloton & Pacer Bots (always alive on the road!)
+    if (this.bots) {
+      this.bots.update({
+        dtSec,
+        elapsedSec: this.elapsedSec,
+        playerDistanceM: this.visualDistanceM,
+        playerLaneM: laneOffset,
+        isNight: this.config.timeOfDay === 'night',
+        road: this.road,
+      });
+
+      // Emit nearby riders snapshot at ~2 Hz for HUD leaderboard without React churn
+      if (this.onNearbyRiders && this.elapsedSec - this.lastNearbyEmitSec >= 0.45) {
+        this.lastNearbyEmitSec = this.elapsedSec;
+        const nearby = this.bots.getNearbyRiders({
+          name: this.config.riderName || 'You',
+          distanceM: this.visualDistanceM,
+          speedKmh: this.smoothSpeedKmh,
+          powerW: this.smoothPowerW,
+          weightKg: this.config.weightKg ?? 70,
+          jerseyColor: this.config.jerseyColor,
+        });
+        this.onNearbyRiders(nearby);
+      }
+    }
 
     // 3. Smooth frame-rate-independent dynamic FOV & camera tracking
     const mode = this.config.cameraMode;
@@ -554,6 +626,7 @@ export class World3DEngine {
     this.canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.road?.dispose();
     this.env?.dispose();
+    this.bots?.dispose();
     this.cyclist.dispose();
     this.envRenderTarget?.dispose();
     this.renderer.dispose();

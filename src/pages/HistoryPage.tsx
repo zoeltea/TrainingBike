@@ -1,10 +1,14 @@
 import { useMemo, useState } from 'react';
 import {
+  CheckCircle2,
   Download,
+  ExternalLink,
   FileCode2,
   History,
+  Loader2,
   Trash2,
   Trophy,
+  UploadCloud,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { formatDuration } from '../core/analytics';
@@ -26,8 +30,15 @@ function triggerDownload(filename: string, data: BlobPart, mime: string) {
 
 export function HistoryPage() {
   const activities = useAppStore((s) => s.activities);
+  const profile = useAppStore((s) => s.profile);
   const lastSavedActivityId = useAppStore((s) => s.lastSavedActivityId);
   const deleteActivity = useAppStore((s) => s.deleteActivity);
+  const setActiveTab = useAppStore((s) => s.setActiveTab);
+  const uploadActivityToStrava = useAppStore((s) => s.uploadActivityToStrava);
+  const stravaUploadingActivityId = useAppStore((s) => s.stravaUploadingActivityId);
+  const stravaUploadStage = useAppStore((s) => s.stravaUploadStage);
+
+  const stravaConnected = Boolean(profile.strava?.accessToken && profile.strava?.refreshToken);
 
   const [selectedId, setSelectedId] = useState<string | null>(lastSavedActivityId);
   const active: ActivityRecord | undefined =
@@ -157,7 +168,14 @@ export function HistoryPage() {
                   }`}
                 >
                   <div className="flex items-center justify-between gap-2 text-[10px] font-mono">
-                    <span className="uppercase text-[#f05423]">{act.mode}</span>
+                    <span className="flex items-center gap-1.5">
+                      <span className="uppercase text-[#f05423]">{act.mode}</span>
+                      {act.stravaUrl && (
+                        <span className="px-1.5 py-0.2 rounded bg-[#fc4c02]/20 text-[#fc4c02] text-[9px] font-bold">
+                          STRAVA ✓
+                        </span>
+                      )}
+                    </span>
                     <span className="text-[#8c919a]">
                       {new Date(act.startedAt).toLocaleDateString('id-ID', {
                         day: '2-digit',
@@ -207,17 +225,53 @@ export function HistoryPage() {
                 </div>
 
                 <div className="flex flex-wrap items-center gap-2">
+                  {/* Strava Direct Upload / View Button */}
+                  {active.stravaUrl ? (
+                    <a
+                      href={active.stravaUrl}
+                      target="_blank"
+                      rel="noreferrer"
+                      className="px-3.5 py-2 rounded-lg bg-[#fc4c02]/15 hover:bg-[#fc4c02]/25 border border-[#fc4c02]/45 text-[#fc4c02] font-semibold text-xs inline-flex items-center gap-1.5"
+                    >
+                      <CheckCircle2 className="w-3.5 h-3.5" /> Lihat di Strava <ExternalLink className="w-3 h-3" />
+                    </a>
+                  ) : stravaConnected ? (
+                    <button
+                      onClick={() => void uploadActivityToStrava(active.id)}
+                      disabled={stravaUploadingActivityId !== null}
+                      className="px-3.5 py-2 rounded-lg bg-[#fc4c02] hover:bg-[#ff5e1a] disabled:opacity-60 text-white font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    >
+                      {stravaUploadingActivityId === active.id ? (
+                        <>
+                          <Loader2 className="w-3.5 h-3.5 animate-spin" /> {stravaUploadStage || 'Mengunggah...'}
+                        </>
+                      ) : (
+                        <>
+                          <UploadCloud className="w-3.5 h-3.5" /> Upload ke Strava
+                        </>
+                      )}
+                    </button>
+                  ) : (
+                    <button
+                      onClick={() => setActiveTab('profile')}
+                      className="px-3.5 py-2 rounded-lg bg-[#fc4c02]/15 hover:bg-[#fc4c02]/25 border border-[#fc4c02]/40 text-[#fc4c02] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                      title="Hubungkan akun Strava di menu Profil untuk upload 1-klik"
+                    >
+                      <UploadCloud className="w-3.5 h-3.5" /> Hubungkan Strava
+                    </button>
+                  )}
+
                   <button
                     onClick={() => handleExportFit(active)}
-                    className="px-3.5 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+                    className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Download className="w-3.5 h-3.5" /> Export .FIT
+                    <Download className="w-3.5 h-3.5 text-[#f05423]" /> .FIT
                   </button>
                   <button
                     onClick={() => handleExportTcx(active)}
                     className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] font-medium text-xs inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <FileCode2 className="w-3.5 h-3.5 text-[#8c919a]" /> Export .TCX
+                    <FileCode2 className="w-3.5 h-3.5 text-[#8c919a]" /> .TCX
                   </button>
                   <button
                     onClick={() => {
@@ -231,6 +285,20 @@ export function HistoryPage() {
                   </button>
                 </div>
               </div>
+
+              {active.stravaUploadError && !active.stravaUrl && (
+                <div className="px-3.5 py-2 rounded-lg bg-rose-500/10 border border-rose-500/30 text-xs text-rose-300 flex items-center justify-between gap-2">
+                  <span>Upload Strava terakhir gagal: {active.stravaUploadError}</span>
+                  <a
+                    href="https://www.strava.com/upload/select"
+                    target="_blank"
+                    rel="noreferrer"
+                    className="underline text-[#f4f4f2] shrink-0"
+                  >
+                    Upload Manual ↗
+                  </a>
+                </div>
+              )}
 
               {/* Avg & Max Metrics */}
               <div className="grid grid-cols-1 sm:grid-cols-2 xl:grid-cols-4 gap-3 font-mono text-xs">

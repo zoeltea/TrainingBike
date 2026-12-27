@@ -5,6 +5,15 @@ import { VitePWA } from 'vite-plugin-pwa';
 
 export default defineConfig({
   base: './',
+  server: {
+    proxy: {
+      '/strava-api': {
+        target: 'https://www.strava.com',
+        changeOrigin: true,
+        rewrite: (path) => path.replace(/^\/strava-api/, ''),
+      },
+    },
+  },
   plugins: [
     react(),
     tailwindcss(),

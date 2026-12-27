@@ -5,6 +5,7 @@ export type PowerSmoothing = '1s' | '3s' | '10s';
 export type CockpitViewMode = '3d' | 'classic';
 export type GraphicsQuality = 'low' | 'medium' | 'high';
 export type WorldTimeOfDay = 'morning' | 'sunset' | 'night';
+export type BotPelotonDensity = 'off' | 'light' | 'medium' | 'peloton';
 export type CameraAngleMode =
   | 'center'
   | 'high'
@@ -19,6 +20,20 @@ export type CameraAngleMode =
 export type SensorRole = 'power' | 'cadence' | 'speed' | 'heartRate' | 'controllable';
 
 export type SensorCapability = 'ftms' | 'cps' | 'csc' | 'hrs';
+
+export interface StravaConnectionConfig {
+  clientId: string;
+  clientSecret: string;
+  accessToken: string;
+  refreshToken: string;
+  expiresAt: number; // Unix seconds
+  athleteId?: number;
+  athleteName?: string;
+  athleteAvatarUrl?: string;
+  autoUploadOnSave: boolean;
+  uploadAsVirtualRide: boolean;
+  connectedAt?: number;
+}
 
 export interface RiderProfile {
   id: string;
@@ -38,8 +53,10 @@ export interface RiderProfile {
   cockpitView?: CockpitViewMode;
   graphicsQuality?: GraphicsQuality;
   worldTimeOfDay?: WorldTimeOfDay;
+  botDensity?: BotPelotonDensity;
   jerseyColor?: string;
   bikeColor?: string;
+  strava?: StravaConnectionConfig;
   updatedAt: number;
 }
 
@@ -292,6 +309,11 @@ export interface ActivityRecord {
   ftpAtRide: number;
   summary: ActivitySummary;
   points: TelemetryPoint[];
+  stravaUploadId?: string;
+  stravaActivityId?: string;
+  stravaUrl?: string;
+  stravaUploadedAt?: number;
+  stravaUploadError?: string;
 }
 
 export interface BleDeviceInfo {

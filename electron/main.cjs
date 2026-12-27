@@ -25,7 +25,9 @@ const MIME_TYPES = {
 
 let mainWindow = null;
 let staticServer = null;
+let activeServerPort = PREFERRED_PORT;
 let pendingBluetoothCallback = null;
+let pendingStravaOAuth = null;
 
 function resolveBluetoothSelection(deviceId) {
   if (pendingBluetoothCallback) {
@@ -47,7 +49,42 @@ function resolveBluetoothSelection(deviceId) {
 function startOfflineStaticServer() {
   return new Promise((resolve, reject) => {
     const server = http.createServer((req, res) => {
-      const urlPath = (req.url || '/').split('?')[0];
+      const parsedUrl = new URL(req.url || '/', `http://localhost:${activeServerPort}`);
+      const urlPath = parsedUrl.pathname;
+
+      // Built-in Strava OAuth2 loopback callback handler (http://localhost:17421/strava/callback)
+      if (urlPath === '/strava/callback') {
+        const code = parsedUrl.searchParams.get('code');
+        const scope = parsedUrl.searchParams.get('scope') || '';
+        const errParam = parsedUrl.searchParams.get('error');
+
+        if (pendingStravaOAuth) {
+          const pending = pendingStravaOAuth;
+          pendingStravaOAuth = null;
+          clearTimeout(pending.timer);
+          if (code) {
+            pending.resolve({ code, scope });
+          } else {
+            pending.reject(new Error(errParam ? `Otorisasi Strava dibatalkan (${errParam})` : 'Kode otorisasi Strava tidak ditemukan'));
+          }
+        }
+
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+        }
+
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><head><meta charset="utf-8"><title>TrainingBike × Strava</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0d0f;color:#f4f4f2;font-family:system-ui,-apple-system,sans-serif;}
+.card{max-width:420px;padding:28px;border-radius:14px;background:#131518;border:1px solid rgba(255,255,255,0.1);text-align:center;}
+.dot{width:46px;height:46px;border-radius:999px;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;background:${code ? '#fc4c02' : '#ef4444'};font-size:22px;font-weight:700;}
+p{color:#9ca3af;font-size:14px;line-height:1.5;}</style></head>
+<body><div class="card"><div class="dot">${code ? '✓' : '!'}</div><h2>${code ? 'Strava Terhubung!' : 'Otorisasi Dibatalkan'}</h2>
+<p>${code ? 'Otorisasi berhasil diterima oleh TrainingBike. Silakan tutup tab browser ini dan kembali ke aplikasi.' : 'Otorisasi Strava tidak diselesaikan. Silakan coba lagi dari aplikasi TrainingBike.'}</p></div></body></html>`);
+        return;
+      }
+
       const safeRel = path.normalize(urlPath).replace(/^(\.\.[/\\])+/, '');
       let filePath = path.join(DIST_DIR, safeRel === '/' || safeRel === '\\' ? 'index.html' : safeRel);
 
@@ -171,6 +208,7 @@ async function createWindow() {
   } else {
     const started = await startOfflineStaticServer();
     staticServer = started.server;
+    activeServerPort = started.port;
     await mainWindow.loadURL(`http://localhost:${started.port}/`);
   }
 
@@ -186,6 +224,113 @@ ipcMain.on('ble:select-device', (_event, deviceId) => {
 
 ipcMain.on('ble:cancel-selection', () => {
   resolveBluetoothSelection('');
+});
+
+// --- STRAVA OAUTH2 & CORS-FREE UPLOAD BRIDGE (Main Process) ---
+async function parseStravaJson(res, label) {
+  const text = await res.text();
+  let json = null;
+  try {
+    json = text ? JSON.parse(text) : null;
+  } catch {
+    json = null;
+  }
+  if (!res.ok) {
+    const msg = (json && (json.message || json.error)) || text.slice(0, 200);
+    throw new Error(`${label} (HTTP ${res.status}): ${msg}`);
+  }
+  return json;
+}
+
+ipcMain.handle('strava:get-callback-url', () => {
+  return `http://localhost:${activeServerPort}/strava/callback`;
+});
+
+ipcMain.handle('strava:start-oauth', async (_event, clientId) => {
+  if (pendingStravaOAuth) {
+    clearTimeout(pendingStravaOAuth.timer);
+    pendingStravaOAuth.reject(new Error('Sesi otorisasi Strava sebelumnya digantikan.'));
+    pendingStravaOAuth = null;
+  }
+
+  const redirectUri = `http://localhost:${activeServerPort}/strava/callback`;
+  const params = new URLSearchParams({
+    client_id: String(clientId || '').trim(),
+    redirect_uri: redirectUri,
+    response_type: 'code',
+    approval_prompt: 'force',
+    scope: 'activity:write,read',
+  });
+  const authUrl = `https://www.strava.com/oauth/authorize?${params.toString()}`;
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingStravaOAuth = null;
+      reject(new Error('Waktu tunggu otorisasi Strava habis (3 menit). Silakan coba lagi.'));
+    }, 180000);
+
+    pendingStravaOAuth = { resolve, reject, timer };
+    void shell.openExternal(authUrl);
+  });
+});
+
+ipcMain.handle('strava:exchange-token', async (_event, { clientId, clientSecret, code }) => {
+  const body = new URLSearchParams({
+    client_id: String(clientId || '').trim(),
+    client_secret: String(clientSecret || '').trim(),
+    code: String(code || '').trim(),
+    grant_type: 'authorization_code',
+  });
+  const res = await fetch('https://www.strava.com/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  return parseStravaJson(res, 'Gagal menukar kode OAuth Strava');
+});
+
+ipcMain.handle('strava:refresh-token', async (_event, { clientId, clientSecret, refreshToken }) => {
+  const body = new URLSearchParams({
+    client_id: String(clientId || '').trim(),
+    client_secret: String(clientSecret || '').trim(),
+    refresh_token: String(refreshToken || '').trim(),
+    grant_type: 'refresh_token',
+  });
+  const res = await fetch('https://www.strava.com/oauth/token', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+    body,
+  });
+  return parseStravaJson(res, 'Gagal refresh token Strava');
+});
+
+ipcMain.handle(
+  'strava:upload-fit',
+  async (_event, { accessToken, fitBase64, filename, name, description, externalId, activityType, trainer }) => {
+    const bytes = Buffer.from(fitBase64, 'base64');
+    const form = new FormData();
+    form.append('file', new Blob([bytes], { type: 'application/octet-stream' }), filename || 'ride.fit');
+    form.append('data_type', 'fit');
+    form.append('name', name || 'TrainingBike Ride');
+    form.append('description', description || '');
+    form.append('external_id', externalId || `trainingbike_${Date.now()}`);
+    form.append('trainer', trainer ? '1' : '0');
+    form.append('activity_type', activityType === 'ride' ? 'ride' : 'virtualride');
+
+    const res = await fetch('https://www.strava.com/api/v3/uploads', {
+      method: 'POST',
+      headers: { Authorization: `Bearer ${accessToken}` },
+      body: form,
+    });
+    return parseStravaJson(res, 'Gagal mengunggah .FIT ke Strava');
+  },
+);
+
+ipcMain.handle('strava:poll-upload', async (_event, { accessToken, uploadId }) => {
+  const res = await fetch(`https://www.strava.com/api/v3/uploads/${encodeURIComponent(uploadId)}`, {
+    headers: { Authorization: `Bearer ${accessToken}` },
+  });
+  return parseStravaJson(res, 'Gagal cek status upload Strava');
 });
 
 app.whenReady().then(() => {

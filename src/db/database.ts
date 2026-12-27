@@ -28,6 +28,7 @@ export const DEFAULT_RIDER_PROFILE: RiderProfile = {
   cockpitView: '3d',
   graphicsQuality: 'medium',
   worldTimeOfDay: 'morning',
+  botDensity: 'medium',
   jerseyColor: '#06b6d4',
   bikeColor: '#e2e8f0',
   updatedAt: Date.now(),

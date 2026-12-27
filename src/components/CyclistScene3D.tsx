@@ -1,11 +1,13 @@
 import { useEffect, useRef } from 'react';
 import type {
+  BotPelotonDensity,
   CameraAngleMode,
   GraphicsQuality,
   Route,
   WorldTimeOfDay,
 } from '../types/cycling';
 import { World3DEngine } from '../core/world3d/world3dEngine';
+import type { NearbyRiderEntry } from '../core/world3d/botPeloton3d';
 
 interface CyclistScene3DProps {
   route: Route;
@@ -19,8 +21,12 @@ interface CyclistScene3DProps {
   quality: GraphicsQuality;
   timeOfDay: WorldTimeOfDay;
   cameraMode: CameraAngleMode;
+  botDensity: BotPelotonDensity;
   jerseyColor: string;
   bikeColor: string;
+  riderName?: string;
+  weightKg?: number;
+  onNearbyRiders?: (entries: NearbyRiderEntry[]) => void;
 }
 
 export function CyclistScene3D({
@@ -35,12 +41,18 @@ export function CyclistScene3D({
   quality,
   timeOfDay,
   cameraMode,
+  botDensity,
   jerseyColor,
   bikeColor,
+  riderName,
+  weightKg,
+  onNearbyRiders,
 }: CyclistScene3DProps) {
   const containerRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const engineRef = useRef<World3DEngine | null>(null);
+  const nearbyCallbackRef = useRef(onNearbyRiders);
+  nearbyCallbackRef.current = onNearbyRiders;
 
   // Mount Three.js engine once
   useEffect(() => {
@@ -48,13 +60,21 @@ export function CyclistScene3D({
     const container = containerRef.current;
     if (!canvas || !container) return;
 
-    const engine = new World3DEngine(canvas, route, {
-      quality,
-      timeOfDay,
-      cameraMode,
-      jerseyColor,
-      bikeColor,
-    });
+    const engine = new World3DEngine(
+      canvas,
+      route,
+      {
+        quality,
+        timeOfDay,
+        cameraMode,
+        botDensity,
+        jerseyColor,
+        bikeColor,
+        riderName,
+        weightKg,
+      },
+      (entries) => nearbyCallbackRef.current?.(entries),
+    );
     engineRef.current = engine;
 
     const handleResize = () => {
@@ -80,16 +100,19 @@ export function CyclistScene3D({
     engineRef.current?.loadRoute(route);
   }, [route]);
 
-  // Sync graphics quality, lighting time-of-day, camera angle, and colors
+  // Sync graphics quality, lighting time-of-day, camera angle, bot density, and colors
   useEffect(() => {
     engineRef.current?.updateConfig({
       quality,
       timeOfDay,
       cameraMode,
+      botDensity,
       jerseyColor,
       bikeColor,
+      riderName,
+      weightKg,
     });
-  }, [quality, timeOfDay, cameraMode, jerseyColor, bikeColor]);
+  }, [quality, timeOfDay, cameraMode, botDensity, jerseyColor, bikeColor, riderName, weightKg]);
 
   // Feed live telemetry smoothly into 60 FPS loop
   useEffect(() => {
