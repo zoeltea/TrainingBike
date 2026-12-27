@@ -6,13 +6,10 @@ import {
   HardDriveDownload,
   Loader2,
   MapPin,
-  Mountain,
   Package,
   Play,
   Plus,
-  Repeat,
   Trash2,
-  TrendingUp,
   Upload,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
@@ -107,10 +104,7 @@ export function RoutesPage() {
       });
       const stats = await getOfflineTileCacheStats();
       setTileStats(stats);
-      showToast(
-        `${res.cached} ubin peta "${route.name}" tersimpan di cache offline!`,
-        'success',
-      );
+      showToast(`${res.cached} ubin peta "${route.name}" tersimpan di cache offline!`, 'success');
     } finally {
       setCachingRouteId(null);
       setCacheProgress('');
@@ -139,11 +133,16 @@ export function RoutesPage() {
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">SIM Routes, Open Map &amp; Offline Map Pack</h1>
-          <p className="text-sm text-slate-400 mt-0.5">
-            Simulasikan tanjakan 3D nyata, eksplorasi bebas di <strong>Free Ride Open Map</strong>, atau tambah peta offline kapan saja lewat <code className="text-cyan-300">.gpx</code> &amp; <code className="text-cyan-300">.tbmap</code>.
+          <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#f05423]">
+            GPS Elevation &amp; 3D Terrain
+          </div>
+          <h1 className="font-display text-3xl font-bold uppercase tracking-tight text-[#f4f4f2] mt-0.5">
+            SIM Routes &amp; Open Map
+          </h1>
+          <p className="text-xs text-[#8c919a] mt-1">
+            Simulasikan tanjakan 3D nyata, eksplorasi bebas di Free Ride Open Map, atau import paket .gpx &amp; .tbmap.
           </p>
         </div>
 
@@ -173,43 +172,42 @@ export function RoutesPage() {
 
           <button
             onClick={() => gpxInputRef.current?.click()}
-            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Upload className="w-3.5 h-3.5 text-cyan-400" /> Import .GPX
+            <Upload className="w-3.5 h-3.5 text-[#8c919a]" /> Import .GPX
           </button>
           <button
             onClick={() => tbMapInputRef.current?.click()}
-            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Package className="w-3.5 h-3.5 text-emerald-400" /> Import .TBMAP
+            <Package className="w-3.5 h-3.5 text-[#8c919a]" /> Import .TBMAP
           </button>
           <button
             onClick={handleExportAllTbMap}
-            className="px-3 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Download className="w-3.5 h-3.5 text-amber-400" /> Export .TBMAP
+            <Download className="w-3.5 h-3.5 text-[#8c919a]" /> Export .TBMAP
           </button>
           <button
             onClick={() => setShowBuilder(!showBuilder)}
-            className="px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-xs font-bold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Buat Rute dari Peta
+            <Plus className="w-3.5 h-3.5" /> Buat Rute Peta
           </button>
         </div>
       </div>
 
-      {/* Free Ride Open Map & Offline Tile Cache Status Banner */}
-      <div className="p-4 rounded-2xl bg-gradient-to-r from-cyan-950/50 to-indigo-950/50 border border-cyan-500/30 flex flex-col md:flex-row md:items-center justify-between gap-4">
+      {/* Free Ride Open Map Banner */}
+      <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col md:flex-row md:items-center justify-between gap-4">
         <div className="flex items-start gap-3">
-          <div className="p-2.5 rounded-xl bg-cyan-500/20 text-cyan-300 shrink-0">
-            <Compass className="w-5 h-5" />
-          </div>
+          <Compass className="w-5 h-5 text-[#f05423] mt-0.5 shrink-0" />
           <div>
-            <div className="font-semibold text-white text-sm">
-              Free Ride Open Map — Jaringan Jalan Bandung Utara (100% Offline)
+            <div className="font-semibold text-[#f4f4f2] text-sm">
+              Free Ride Open Map — Bandung Utara (100% Offline)
             </div>
-            <p className="text-xs text-slate-300 mt-0.5">
-              10 titik hub saling terhubung (RSHS, PVJ, Setiabudi, Ledeng, Ciumbuleuit, Punclut, Dago Atas, Farm House, Lembang) dengan tombol persimpangan <strong>← Kiri / ↑ Lurus / → Kanan</strong> &amp; <strong>U-Turn</strong>. Cache ubin peta lokal: <strong className="text-cyan-300">{tileStats.tileCount} tiles ({tileStats.approxMb} MB)</strong>.
+            <p className="text-xs text-[#8c919a] mt-0.5">
+              10 titik hub saling terhubung (RSHS, PVJ, Setiabudi, Ledeng, Ciumbuleuit, Punclut, Dago Atas, Farm House, Lembang) dengan navigasi persimpangan &amp; U-Turn. Cache lokal:{' '}
+              <span className="font-mono text-[#f4f4f2]">{tileStats.tileCount} tiles ({tileStats.approxMb} MB)</span>.
             </p>
           </div>
         </div>
@@ -218,9 +216,9 @@ export function RoutesPage() {
             startFreeRideFromNode('rshs', 'lembang');
             setActiveTab('ride');
           }}
-          className="px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs inline-flex items-center gap-1.5 shrink-0 cursor-pointer"
+          className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
         >
-          <Globe className="w-4 h-4" /> Mulai Free Ride Open Map
+          <Globe className="w-3.5 h-3.5" /> Mulai Free Ride
         </button>
       </div>
 
@@ -228,49 +226,42 @@ export function RoutesPage() {
       {showBuilder && (
         <form
           onSubmit={(e) => void handleGenerateMapRoute(e)}
-          className="p-5 rounded-2xl bg-[#0e1628] border border-cyan-500/35 space-y-4"
+          className="p-5 rounded-xl bg-[#131518] border border-white/12 space-y-4"
         >
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-cyan-500/15 text-cyan-300">
-              <Globe className="w-4 h-4" />
-            </div>
-            <div>
-              <h2 className="font-semibold text-white text-sm">
-                Generator Rute Jalan Raya Nyata (Otomatis Tersimpan Offline)
-              </h2>
-              <p className="text-xs text-slate-400">
-                Masukkan nama tempat, koordinat (<code className="text-cyan-300">-6.8986, 107.5991</code>), atau link Google Maps.
-              </p>
-            </div>
+          <div>
+            <h2 className="font-semibold text-[#f4f4f2] text-sm">Generator Rute Jalan Raya Nyata</h2>
+            <p className="text-xs text-[#8c919a] mt-0.5">
+              Masukkan nama tempat, koordinat (-6.8986, 107.5991), atau link Google Maps. Rute otomatis tersimpan offline.
+            </p>
           </div>
 
           <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
             <div>
-              <label className="block text-slate-400 mb-1">Titik Awal (Start)</label>
+              <label className="block text-[#8c919a] mb-1">Titik Awal</label>
               <input
                 type="text"
                 value={origin}
                 onChange={(e) => setOrigin(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Titik Tujuan (Finish)</label>
+              <label className="block text-[#8c919a] mb-1">Titik Tujuan</label>
               <input
                 type="text"
                 value={destination}
                 onChange={(e) => setDestination(e.target.value)}
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
               />
             </div>
             <div>
-              <label className="block text-slate-400 mb-1">Nama Rute (Opsional)</label>
+              <label className="block text-[#8c919a] mb-1">Nama Rute (Opsional)</label>
               <input
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
                 placeholder="Otomatis dari nama tempat"
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white focus:outline-none focus:border-cyan-500"
+                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
               />
             </div>
           </div>
@@ -279,14 +270,14 @@ export function RoutesPage() {
             <button
               type="button"
               onClick={() => setShowBuilder(false)}
-              className="px-3.5 py-2 rounded-xl bg-slate-800 text-slate-300 text-xs font-medium cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-[#1a1d22] text-[#c7cbd1] text-xs font-medium cursor-pointer"
             >
               Batal
             </button>
             <button
               type="submit"
               disabled={loadingRoute}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 disabled:opacity-60 text-slate-950 font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] disabled:opacity-60 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               {loadingRoute ? (
                 <>
@@ -294,7 +285,7 @@ export function RoutesPage() {
                 </>
               ) : (
                 <>
-                  <MapPin className="w-3.5 h-3.5" /> Buat, Simpan Offline &amp; Mulai 3D
+                  <MapPin className="w-3.5 h-3.5" /> Simpan Offline &amp; Mulai 3D
                 </>
               )}
             </button>
@@ -310,37 +301,23 @@ export function RoutesPage() {
           return (
             <div
               key={route.id}
-              className={`p-5 rounded-2xl bg-[#0e1628] border transition-colors flex flex-col justify-between gap-4 ${
-                route.id === 'preset-rshs-lembang'
-                  ? 'border-cyan-500/45 shadow-lg shadow-cyan-500/5'
-                  : 'border-slate-800 hover:border-slate-700'
-              }`}
+              className="p-5 rounded-xl bg-[#131518] border border-white/[0.08] hover:border-white/20 transition-colors flex flex-col justify-between gap-4"
             >
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-3">
                   <div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="px-2 py-0.5 text-[10px] font-semibold uppercase rounded bg-slate-800 text-cyan-300">
-                        {route.isPreset ? 'Preset Route' : 'Custom Map / GPX'}
-                      </span>
-                      {hasGps && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-cyan-500/15 text-cyan-300 border border-cyan-500/30">
-                          <MapPin className="w-3 h-3" /> Real GPS + 3D
-                        </span>
-                      )}
-                      {route.loopable && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] rounded bg-emerald-500/15 text-emerald-300">
-                          <Repeat className="w-3 h-3" /> Loop
-                        </span>
-                      )}
+                    <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#8c919a]">
+                      <span className="text-[#f05423]">{route.isPreset ? 'Preset' : 'Custom GPX'}</span>
+                      {hasGps ? ' · Real GPS + 3D' : ''}
+                      {route.loopable ? ' · Loop' : ''}
                     </div>
-                    <h3 className="font-semibold text-white text-lg mt-1.5">{route.name}</h3>
+                    <h3 className="font-semibold text-[#f4f4f2] text-lg mt-0.5">{route.name}</h3>
                   </div>
 
                   {!route.isPreset && (
                     <button
                       onClick={() => void deleteRoute(route.id)}
-                      className="p-2 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                      className="p-2 rounded-lg hover:bg-rose-500/10 text-[#8c919a] hover:text-rose-400 cursor-pointer"
                       title="Hapus rute"
                     >
                       <Trash2 className="w-4 h-4" />
@@ -348,55 +325,54 @@ export function RoutesPage() {
                   )}
                 </div>
 
-                {hasGps && <RouteMapView route={route} height={160} compact isOnline={isOnline} />}
+                {hasGps && <RouteMapView route={route} height={155} compact isOnline={isOnline} />}
+                <ElevationChart route={route} height={104} compact />
 
-                <ElevationChart route={route} height={110} compact />
+                <p className="text-xs text-[#8c919a]">{route.description}</p>
 
-                <p className="text-xs text-slate-400">{route.description}</p>
-
-                <div className="grid grid-cols-3 gap-2 text-center text-xs bg-slate-900/80 rounded-xl p-2.5 border border-slate-800/80">
+                <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.07] font-mono">
                   <div>
-                    <div className="text-[10px] text-slate-500">JARAK</div>
-                    <div className="font-bold text-white tabular-nums">
-                      {(route.totalDistanceM / 1000).toFixed(2)} km
+                    <div className="text-[10px] uppercase text-[#6c727c]">Jarak</div>
+                    <div className="font-display text-2xl font-bold text-[#f4f4f2] tabular-nums">
+                      {(route.totalDistanceM / 1000).toFixed(2)} <span className="text-xs font-mono text-[#8c919a]">km</span>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">ELEVATION GAIN</div>
-                    <div className="font-bold text-emerald-300 tabular-nums inline-flex items-center gap-1">
-                      <Mountain className="w-3 h-3" /> +{route.elevationGainM} m
+                    <div className="text-[10px] uppercase text-[#6c727c]">Elev Gain</div>
+                    <div className="font-display text-2xl font-bold text-emerald-400 tabular-nums">
+                      +{route.elevationGainM} <span className="text-xs font-mono text-[#8c919a]">m</span>
                     </div>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">MAX GRADE</div>
-                    <div className="font-bold text-amber-300 tabular-nums inline-flex items-center gap-1">
-                      <TrendingUp className="w-3 h-3" /> {route.maxGradePct}%
+                    <div className="text-[10px] uppercase text-[#6c727c]">Max Grade</div>
+                    <div className="font-display text-2xl font-bold text-amber-400 tabular-nums">
+                      {route.maxGradePct}%
                     </div>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center gap-2">
+              <div className="flex flex-wrap items-center gap-2">
                 <button
                   onClick={() => selectRouteAndRide(route.id)}
-                  className="flex-1 px-4 py-2.5 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-sm inline-flex items-center justify-center gap-2 cursor-pointer"
+                  className="flex-1 px-4 py-2.5 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center justify-center gap-2 cursor-pointer"
                 >
-                  <Play className="w-4 h-4 fill-current" /> Mulai 3D SIM Mode
+                  <Play className="w-3.5 h-3.5 fill-current" /> Mulai 3D SIM Mode
                 </button>
                 {hasGps && (
                   <button
                     disabled={isCaching}
                     onClick={() => void handleCacheOfflineTiles(route)}
-                    className="px-3 py-2.5 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
-                    title="Unduh & simpan gambar ubin peta rute ini ke IndexedDB agar tetap tampil saat offline"
+                    className="px-3 py-2.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
+                    title="Unduh ubin peta rute ke IndexedDB agar tampil saat offline"
                   >
                     {isCaching ? (
                       <>
-                        <Loader2 className="w-3.5 h-3.5 animate-spin text-cyan-400" /> {cacheProgress}
+                        <Loader2 className="w-3.5 h-3.5 animate-spin text-[#f05423]" /> {cacheProgress}
                       </>
                     ) : (
                       <>
-                        <HardDriveDownload className="w-3.5 h-3.5 text-emerald-400" /> Cache Peta
+                        <HardDriveDownload className="w-3.5 h-3.5 text-[#8c919a]" /> Cache Peta
                       </>
                     )}
                   </button>

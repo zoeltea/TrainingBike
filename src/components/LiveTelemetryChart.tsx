@@ -19,9 +19,9 @@ export function LiveTelemetryChart({
     return (
       <div
         style={{ height }}
-        className="w-full rounded-xl bg-slate-950/80 border border-slate-800/80 flex items-center justify-center text-xs text-slate-500"
+        className="w-full rounded-lg bg-[#0c0d0f] border border-white/[0.07] flex items-center justify-center text-xs font-mono text-[#6c727c]"
       >
-        Grafik telemetri real-time (Power • HR • Cadence) muncul saat sesi berjalan
+        Grafik telemetri real-time (Power · HR · Cadence) muncul saat sesi berjalan
       </div>
     );
   }
@@ -39,54 +39,58 @@ export function LiveTelemetryChart({
   const sampled = slice.filter((_, i) => i % step === 0 || i === slice.length - 1);
 
   const toX = (idx: number) => (idx / Math.max(1, sampled.length - 1)) * vw;
-  const toY = (val: number, max: number) => padY + plotH - (Math.min(max, Math.max(0, val)) / max) * plotH;
+  const toY = (val: number, max: number) =>
+    padY + plotH - (Math.min(max, Math.max(0, val)) / max) * plotH;
 
-  const powerPath = sampled.map((p, i) => `${toX(i).toFixed(1)},${toY(p.powerW, maxPower).toFixed(1)}`).join(' ');
+  const powerCoords = sampled.map((p, i) => `${toX(i).toFixed(1)},${toY(p.powerW, maxPower).toFixed(1)}`);
+  const powerPath = powerCoords.join(' ');
+  const powerArea = `0,${padY + plotH} ${powerPath} ${vw},${padY + plotH}`;
+
   const hrPath = sampled
-    .filter((p) => p.heartRateBpm > 0)
-    .map((p) => {
-      const idx = sampled.indexOf(p);
-      return `${toX(idx).toFixed(1)},${toY(p.heartRateBpm, maxHr).toFixed(1)}`;
-    })
+    .map((p, idx) => (p.heartRateBpm > 0 ? `${toX(idx).toFixed(1)},${toY(p.heartRateBpm, maxHr).toFixed(1)}` : null))
+    .filter((v): v is string => v !== null)
     .join(' ');
   const cadPath = sampled
-    .filter((p) => p.cadenceRpm > 0)
-    .map((p) => {
-      const idx = sampled.indexOf(p);
-      return `${toX(idx).toFixed(1)},${toY(p.cadenceRpm, maxCad).toFixed(1)}`;
-    })
+    .map((p, idx) => (p.cadenceRpm > 0 ? `${toX(idx).toFixed(1)},${toY(p.cadenceRpm, maxCad).toFixed(1)}` : null))
+    .filter((v): v is string => v !== null)
     .join(' ');
   const targetPath = sampled
-    .filter((p) => (p.targetPowerW ?? 0) > 0)
-    .map((p) => {
-      const idx = sampled.indexOf(p);
-      return `${toX(idx).toFixed(1)},${toY(p.targetPowerW ?? 0, maxPower).toFixed(1)}`;
-    })
+    .map((p, idx) =>
+      (p.targetPowerW ?? 0) > 0 ? `${toX(idx).toFixed(1)},${toY(p.targetPowerW ?? 0, maxPower).toFixed(1)}` : null,
+    )
+    .filter((v): v is string => v !== null)
     .join(' ');
 
   return (
-    <div className="w-full space-y-1.5">
-      <div className="flex items-center justify-between text-[11px] text-slate-400 px-1">
+    <div className="w-full space-y-2">
+      <div className="flex items-center justify-between text-[11px] font-mono text-[#8c919a]">
         <div className="flex items-center gap-4">
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-cyan-400 inline-block" /> Power (W)
+            <span className="w-2.5 h-[2px] bg-[#f05423] inline-block" /> Power (W)
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-rose-400 inline-block" /> Heart Rate (BPM)
+            <span className="w-2.5 h-[2px] bg-rose-400 inline-block" /> HR (BPM)
           </span>
           <span className="flex items-center gap-1.5">
-            <span className="w-2.5 h-2.5 rounded-full bg-emerald-400 inline-block" /> Cadence (RPM)
+            <span className="w-2.5 h-[2px] bg-emerald-400 inline-block" /> Cadence (RPM)
           </span>
         </div>
-        <span>Max {Math.round(maxPower / 1.1)} W</span>
+        <span className="tabular-nums">Peak {Math.round(maxPower / 1.1)} W</span>
       </div>
 
       <svg
         viewBox={`0 0 ${vw} ${vh}`}
         preserveAspectRatio="none"
         style={{ height }}
-        className="w-full rounded-xl bg-slate-950/90 border border-slate-800/80"
+        className="w-full rounded-lg bg-[#0c0d0f] border border-white/[0.07] block"
       >
+        <defs>
+          <linearGradient id="powerAreaGrad" x1="0" y1="0" x2="0" y2="1">
+            <stop offset="0%" stopColor="#f05423" stopOpacity="0.22" />
+            <stop offset="100%" stopColor="#f05423" stopOpacity="0.0" />
+          </linearGradient>
+        </defs>
+
         {[0.25, 0.5, 0.75].map((f) => (
           <line
             key={f}
@@ -94,28 +98,53 @@ export function LiveTelemetryChart({
             x2={vw}
             y1={padY + plotH * f}
             y2={padY + plotH * f}
-            stroke="#1e293b"
+            stroke="#ffffff"
+            strokeOpacity={0.05}
             strokeWidth={1}
+            vectorEffect="non-scaling-stroke"
           />
         ))}
+
+        <polygon points={powerArea} fill="url(#powerAreaGrad)" />
 
         {targetPath && (
           <polyline
             fill="none"
-            stroke="#facc15"
-            strokeWidth={1.8}
-            strokeDasharray="6 4"
-            strokeOpacity={0.75}
+            stroke="#eab308"
+            strokeWidth={1.5}
+            strokeDasharray="5 4"
+            strokeOpacity={0.7}
+            vectorEffect="non-scaling-stroke"
             points={targetPath}
           />
         )}
         {cadPath && (
-          <polyline fill="none" stroke="#34d399" strokeWidth={1.8} strokeOpacity={0.8} points={cadPath} />
+          <polyline
+            fill="none"
+            stroke="#34d399"
+            strokeWidth={1.5}
+            strokeOpacity={0.75}
+            vectorEffect="non-scaling-stroke"
+            points={cadPath}
+          />
         )}
         {hrPath && (
-          <polyline fill="none" stroke="#fb7185" strokeWidth={2} strokeOpacity={0.9} points={hrPath} />
+          <polyline
+            fill="none"
+            stroke="#fb7185"
+            strokeWidth={1.7}
+            strokeOpacity={0.85}
+            vectorEffect="non-scaling-stroke"
+            points={hrPath}
+          />
         )}
-        <polyline fill="none" stroke="#22d3ee" strokeWidth={2.4} points={powerPath} />
+        <polyline
+          fill="none"
+          stroke="#f05423"
+          strokeWidth={2.2}
+          vectorEffect="non-scaling-stroke"
+          points={powerPath}
+        />
       </svg>
     </div>
   );

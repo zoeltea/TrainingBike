@@ -105,7 +105,7 @@ export function CyclistScene3D({
   }, [distanceM, speedKmh, cadenceRpm, powerW, ftp, gradePct, isRunning]);
 
   return (
-    <div ref={containerRef} className="w-full h-full relative bg-[#090d16]">
+    <div ref={containerRef} className="w-full h-full relative bg-[#0c0d0f]">
       <canvas ref={canvasRef} className="w-full h-full block" />
     </div>
   );

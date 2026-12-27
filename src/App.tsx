@@ -20,10 +20,12 @@ export function App() {
 
   if (!dbReady) {
     return (
-      <div className="min-h-screen bg-[#090d16] text-slate-300 flex items-center justify-center">
-        <div className="text-center space-y-2">
-          <div className="w-8 h-8 border-2 border-cyan-400 border-t-transparent rounded-full animate-spin mx-auto" />
-          <div className="text-sm font-medium">Memuat database offline TrainingBike...</div>
+      <div className="min-h-screen bg-[#0c0d0f] text-[#f4f4f2] flex items-center justify-center">
+        <div className="text-center space-y-3">
+          <div className="w-7 h-7 border-2 border-[#f05423] border-t-transparent rounded-full animate-spin mx-auto" />
+          <div className="text-xs font-mono uppercase tracking-[0.18em] text-[#8c919a]">
+            Memuat database offline
+          </div>
         </div>
       </div>
     );

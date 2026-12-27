@@ -223,38 +223,36 @@ export function sampleRoadFrameAtDistance(
     );
   };
 
+  const catmullDeriv = (v0: number, v1: number, v2: number, v3: number, u: number) => {
+    const u2 = u * u;
+    return (
+      0.5 *
+      ((-v0 + v2) +
+        2 * (2 * v0 - 5 * v1 + 4 * v2 - v3) * u +
+        3 * (-v0 + 3 * v1 - 3 * v2 + v3) * u2)
+    );
+  };
+
   const pos: Vec3 = {
     x: catmull(pm1.pos.x, p0.pos.x, p1.pos.x, p2.pos.x, t),
     y: catmull(pm1.pos.y, p0.pos.y, p1.pos.y, p2.pos.y, t),
     z: catmull(pm1.pos.z, p0.pos.z, p1.pos.z, p2.pos.z, t),
   };
 
-  // Smooth forward tangent via small lookahead
-  const uAhead = Math.min(1, t + 0.04);
-  const uBehind = Math.max(0, t - 0.04);
-  const posA: Vec3 = {
-    x: catmull(pm1.pos.x, p0.pos.x, p1.pos.x, p2.pos.x, uAhead),
-    y: catmull(pm1.pos.y, p0.pos.y, p1.pos.y, p2.pos.y, uAhead),
-    z: catmull(pm1.pos.z, p0.pos.z, p1.pos.z, p2.pos.z, uAhead),
-  };
-  const posB: Vec3 = {
-    x: catmull(pm1.pos.x, p0.pos.x, p1.pos.x, p2.pos.x, uBehind),
-    y: catmull(pm1.pos.y, p0.pos.y, p1.pos.y, p2.pos.y, uBehind),
-    z: catmull(pm1.pos.z, p0.pos.z, p1.pos.z, p2.pos.z, uBehind),
-  };
+  // Analytic C1-continuous forward tangent along Catmull-Rom spline (eliminates waypoint kinks)
+  const rawTx = catmullDeriv(pm1.pos.x, p0.pos.x, p1.pos.x, p2.pos.x, t);
+  const rawTy = catmullDeriv(pm1.pos.y, p0.pos.y, p1.pos.y, p2.pos.y, t);
+  const rawTz = catmullDeriv(pm1.pos.z, p0.pos.z, p1.pos.z, p2.pos.z, t);
+  const rawLen = Math.hypot(rawTx, rawTy, rawTz);
 
-  let tangent = normalize3({
-    x: posA.x - posB.x,
-    y: posA.y - posB.y,
-    z: posA.z - posB.z,
-  });
-  if (Math.hypot(tangent.x, tangent.y, tangent.z) < 0.01) {
-    tangent = normalize3({
-      x: p1.pos.x - p0.pos.x,
-      y: p1.pos.y - p0.pos.y,
-      z: p1.pos.z - p0.pos.z,
-    });
-  }
+  const tangent =
+    rawLen > 1e-4
+      ? { x: rawTx / rawLen, y: rawTy / rawLen, z: rawTz / rawLen }
+      : normalize3({
+          x: p1.pos.x - p0.pos.x,
+          y: p1.pos.y - p0.pos.y,
+          z: p1.pos.z - p0.pos.z,
+        });
 
   const worldUp: Vec3 = { x: 0, y: 1, z: 0 };
   const right = normalize3(cross3(tangent, worldUp));

@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment.js';
 import type {
   CameraAngleMode,
   GraphicsQuality,
@@ -29,15 +30,38 @@ export interface World3DConfig {
   bikeColor: string;
 }
 
+function expDamp(current: number, target: number, lambda: number, dtSec: number): number {
+  return current + (target - current) * (1 - Math.exp(-lambda * dtSec));
+}
+
+function detectSoftwareWebGL(renderer: THREE.WebGLRenderer): boolean {
+  try {
+    const gl = renderer.getContext();
+    const dbg = gl.getExtension('WEBGL_debug_renderer_info');
+    const name = dbg
+      ? String(gl.getParameter(dbg.UNMASKED_RENDERER_WEBGL) ?? '')
+      : String(gl.getParameter(gl.RENDERER) ?? '');
+    return /swiftshader|llvmpipe|software|softpipe|mesa offscreen/i.test(name);
+  } catch {
+    return false;
+  }
+}
+
 /**
- * Self-contained 60 FPS Three.js Virtual Cycling World Engine.
- * Runs outside React's render loop for rock-steady frame times and clean WebGL disposal.
+ * High-frame-rate Three.js Virtual Cycling World Engine.
+ * Uses time-extrapolated dead reckoning + exponential damping so motion stays
+ * 100% continuous and butter-smooth between 1 Hz sensor/store telemetry ticks.
  */
 export class World3DEngine {
+  private canvas: HTMLCanvasElement;
   private renderer: THREE.WebGLRenderer;
   private scene: THREE.Scene;
   private camera: THREE.PerspectiveCamera;
   private cyclist: CyclistRig3D;
+  private envRenderTarget: THREE.WebGLRenderTarget | null = null;
+  private isSoftwareGl = false;
+  private contextLost = false;
+  private disposed = false;
 
   private road: Road3DVisual | null = null;
   private env: Environment3D | null = null;
@@ -54,44 +78,92 @@ export class World3DEngine {
     isRunning: false,
   };
 
-  // Smooth 60Hz interpolated visual distance between 1Hz telemetry ticks
+  // Continuous dead-reckoned motion & exponentially damped telemetry
   private visualDistanceM = 0;
+  private lastTelemetryDistM = 0;
+  private lastTelemetryRecvMs = 0;
+  private smoothSpeedKmh = 0;
+  private smoothCadenceRpm = 0;
+  private smoothPowerW = 0;
+
   private rafId: number | null = null;
+  private timerId: number | null = null;
   private lastTimeMs = 0;
   private elapsedSec = 0;
   private cameraPosInitialized = false;
+  private riderQuatInitialized = false;
 
   // Reusable math objects (zero GC allocations per frame)
   private mBasis = new THREE.Matrix4();
   private vRight = new THREE.Vector3();
   private vUp = new THREE.Vector3();
   private vFwd = new THREE.Vector3();
+  private targetRiderQuat = new THREE.Quaternion();
   private desiredCamPos = new THREE.Vector3();
   private desiredLookAt = new THREE.Vector3();
   private smoothLookAt = new THREE.Vector3();
 
+  private onContextLostBound: (e: Event) => void;
+  private onContextRestoredBound: () => void;
+
   constructor(canvas: HTMLCanvasElement, initialRoute: Route, config: World3DConfig) {
+    this.canvas = canvas;
     this.config = { ...config };
+    this.lastTelemetryRecvMs = performance.now();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
       antialias: config.quality !== 'low',
       powerPreference: 'high-performance',
+      alpha: false,
     });
-    this.renderer.shadowMap.enabled = config.quality !== 'low';
-    this.renderer.shadowMap.type =
-      config.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFSoftShadowMap;
+    this.isSoftwareGl = detectSoftwareWebGL(this.renderer);
+
+    this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.12;
+    this.renderer.toneMappingExposure = 1.06;
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && config.quality !== 'low';
+    this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.2, 1600);
+    this.camera = new THREE.PerspectiveCamera(48, 16 / 9, 0.2, 1650);
+
+    // Subtle studio-calibrated PMREM IBL for realistic clearcoat carbon, chrome rims & visor reflections
+    if (!this.isSoftwareGl) {
+      const pmrem = new THREE.PMREMGenerator(this.renderer);
+      const roomEnv = new RoomEnvironment();
+      this.envRenderTarget = pmrem.fromScene(roomEnv, 0.04);
+      this.scene.environment = this.envRenderTarget.texture;
+      this.scene.environmentIntensity = 0.42;
+      roomEnv.dispose();
+      pmrem.dispose();
+    }
 
     this.cyclist = createCyclistRig3D(config.jerseyColor, config.bikeColor);
     this.scene.add(this.cyclist.root);
 
+    this.onContextLostBound = (e: Event) => {
+      e.preventDefault();
+      this.contextLost = true;
+    };
+    this.onContextRestoredBound = () => {
+      this.contextLost = false;
+      this.cameraPosInitialized = false;
+    };
+    this.canvas.addEventListener('webglcontextlost', this.onContextLostBound, false);
+    this.canvas.addEventListener('webglcontextrestored', this.onContextRestoredBound, false);
+
     this.loadRoute(initialRoute);
     this.applyQuality(config.quality);
+
+    if (!this.isSoftwareGl) {
+      try {
+        this.renderer.compile(this.scene, this.camera);
+      } catch {
+        // Ignore shader pre-compile warnings on restricted contexts
+      }
+    }
+
     this.startLoop();
   }
 
@@ -112,19 +184,44 @@ export class World3DEngine {
     this.road = buildRoad3DVisual(route);
     this.scene.add(this.road.group);
 
-    this.env = buildEnvironment3D(route, this.road, this.config.quality);
+    this.env = buildEnvironment3D(route, this.road, this.isSoftwareGl ? 'low' : this.config.quality);
     this.scene.add(this.env.group);
     this.env.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
 
     this.visualDistanceM = this.telemetry.distanceM;
+    this.lastTelemetryDistM = this.telemetry.distanceM;
+    this.lastTelemetryRecvMs = performance.now();
     this.cameraPosInitialized = false;
+    this.riderQuatInitialized = false;
   }
 
   updateTelemetry(next: World3DLiveTelemetry): void {
-    // Re-sync visual distance if jumped (reset, new route, U-turn, reroute)
-    if (Math.abs(next.distanceM - this.visualDistanceM) > 35 || !next.isRunning) {
-      this.visualDistanceM = next.distanceM;
+    const nowMs = performance.now();
+    const wasRunning = this.telemetry.isRunning;
+
+    // Reset dead-reckoning anchor whenever telemetry distance updates or ride starts
+    if (next.distanceM !== this.lastTelemetryDistM || (!wasRunning && next.isRunning)) {
+      this.lastTelemetryDistM = next.distanceM;
+      this.lastTelemetryRecvMs = nowMs;
     }
+
+    // Hard resync only on intentional discontinuity (reset, new route, U-turn, reroute)
+    const distDelta = Math.abs(next.distanceM - this.visualDistanceM);
+    if (distDelta > 45 || !next.isRunning) {
+      this.visualDistanceM = next.distanceM;
+      this.lastTelemetryDistM = next.distanceM;
+      this.lastTelemetryRecvMs = nowMs;
+      if (distDelta > 45) {
+        this.cameraPosInitialized = false;
+        this.riderQuatInitialized = false;
+      }
+      if (!next.isRunning) {
+        this.smoothSpeedKmh = next.speedKmh;
+        this.smoothCadenceRpm = next.cadenceRpm;
+        this.smoothPowerW = next.powerW;
+      }
+    }
+
     this.telemetry = { ...next };
   }
 
@@ -139,16 +236,29 @@ export class World3DEngine {
     if (patch.quality && patch.quality !== prevQuality) {
       this.applyQuality(this.config.quality);
     }
-    if ((patch.timeOfDay && patch.timeOfDay !== prevTime) || (patch.quality && patch.quality !== prevQuality)) {
+    if (
+      (patch.timeOfDay && patch.timeOfDay !== prevTime) ||
+      (patch.quality && patch.quality !== prevQuality)
+    ) {
       this.env?.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
+      if (this.scene.environment) {
+        this.scene.environmentIntensity =
+          this.config.timeOfDay === 'night' ? 0.16 : this.config.timeOfDay === 'sunset' ? 0.34 : 0.44;
+      }
     }
   }
 
   private applyQuality(q: GraphicsQuality): void {
     const dpr = typeof window !== 'undefined' ? window.devicePixelRatio || 1 : 1;
-    const targetRatio = q === 'low' ? 1 : q === 'medium' ? Math.min(dpr, 1.5) : Math.min(dpr, 2);
+    const targetRatio = this.isSoftwareGl
+      ? 1
+      : q === 'low'
+        ? 1
+        : q === 'medium'
+          ? Math.min(dpr, 1.5)
+          : Math.min(dpr, 2);
     this.renderer.setPixelRatio(targetRatio);
-    this.renderer.shadowMap.enabled = q !== 'low';
+    this.renderer.shadowMap.enabled = !this.isSoftwareGl && q !== 'low';
   }
 
   resize(width: number, height: number): void {
@@ -160,29 +270,62 @@ export class World3DEngine {
 
   private startLoop(): void {
     this.lastTimeMs = performance.now();
+
+    const scheduleNext = () => {
+      if (this.disposed) return;
+      if (this.isSoftwareGl) {
+        this.timerId = window.setTimeout(() => {
+          if (!this.disposed) this.rafId = requestAnimationFrame(tick);
+        }, 33);
+      } else {
+        this.rafId = requestAnimationFrame(tick);
+      }
+    };
+
     const tick = (nowMs: number) => {
-      this.rafId = requestAnimationFrame(tick);
-      const dtSec = Math.min(0.08, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
+      if (this.disposed) return;
+      const dtSec = Math.min(0.05, Math.max(0.001, (nowMs - this.lastTimeMs) / 1000));
       this.lastTimeMs = nowMs;
       this.elapsedSec += dtSec;
-      this.renderFrame(dtSec);
+
+      if (!this.contextLost) {
+        this.renderFrame(dtSec, nowMs);
+      }
+      scheduleNext();
     };
+
     this.rafId = requestAnimationFrame(tick);
   }
 
-  private renderFrame(dtSec: number): void {
+  private renderFrame(dtSec: number, nowMs: number): void {
     if (!this.road || !this.env) return;
 
-    // Smoothly advance visual distance at 60 FPS matching live speed & pulling gently toward exact telemetry distance
+    // 1. Exponentially smooth live speed, cadence & power so transitions never snap
+    this.smoothSpeedKmh = expDamp(this.smoothSpeedKmh, this.telemetry.speedKmh, 5.2, dtSec);
+    this.smoothCadenceRpm = expDamp(this.smoothCadenceRpm, this.telemetry.cadenceRpm, 6.2, dtSec);
+    this.smoothPowerW = expDamp(this.smoothPowerW, this.telemetry.powerW, 5.5, dtSec);
+
+    // 2. Continuous monotonic dead-reckoning between 1Hz telemetry ticks (eliminates move-stop stutter!)
     if (this.telemetry.isRunning) {
-      this.visualDistanceM += (this.telemetry.speedKmh / 3.6) * dtSec;
-      this.visualDistanceM += (this.telemetry.distanceM - this.visualDistanceM) * Math.min(1, dtSec * 2.5);
+      const smoothSpeedMs = Math.max(0, this.smoothSpeedKmh / 3.6);
+      const rawSpeedMs = Math.max(0, this.telemetry.speedKmh / 3.6);
+      const elapsedSinceTickSec = Math.min(1.45, Math.max(0, (nowMs - this.lastTelemetryRecvMs) / 1000));
+      const extrapolatedTargetM = this.telemetry.distanceM + rawSpeedMs * elapsedSinceTickSec;
+
+      const phaseErrM = extrapolatedTargetM - this.visualDistanceM;
+      // Gently steer velocity to close small phase error without ever halting or reversing
+      const maxBrake = smoothSpeedMs * 0.35;
+      const maxCatchup = smoothSpeedMs * 0.45 + 1.4;
+      const corrSpeedMs = Math.max(-maxBrake, Math.min(maxCatchup, phaseErrM * 1.8));
+      const effectiveSpeedMs = smoothSpeedMs > 0.03 ? Math.max(0, smoothSpeedMs + corrSpeedMs) : 0;
+
+      this.visualDistanceM += effectiveSpeedMs * dtSec;
     } else {
       this.visualDistanceM = this.telemetry.distanceM;
     }
 
     const frame = this.road.sampleFrame(this.visualDistanceM);
-    const laneOffset = 1.35; // Ride cleanly in right lane
+    const laneOffset = 1.32;
 
     const riderX = frame.position.x + frame.right.x * laneOffset;
     const riderY = frame.position.y + frame.right.y * laneOffset;
@@ -190,88 +333,93 @@ export class World3DEngine {
 
     this.cyclist.root.position.set(riderX, riderY, riderZ);
 
-    // Strictly right-handed rotation basis (det = +1) so cyclist local +Z faces FORWARD along +tangent!
+    // Strictly right-handed rotation basis (det = +1) smoothly slerped for silky cornering
     const basis = computeRightHandedForwardBasis(frame);
     this.vRight.set(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z);
     this.vUp.set(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z);
     this.vFwd.set(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z);
     this.mBasis.makeBasis(this.vRight, this.vUp, this.vFwd);
-    this.cyclist.root.quaternion.setFromRotationMatrix(this.mBasis);
+    this.targetRiderQuat.setFromRotationMatrix(this.mBasis);
 
-    const zone = getPowerZoneForWatts(this.telemetry.powerW, this.telemetry.ftp);
+    if (!this.riderQuatInitialized) {
+      this.cyclist.root.quaternion.copy(this.targetRiderQuat);
+      this.riderQuatInitialized = true;
+    } else {
+      const quatAlpha = 1 - Math.exp(-12 * dtSec);
+      this.cyclist.root.quaternion.slerp(this.targetRiderQuat, quatAlpha);
+    }
+
+    const zone = getPowerZoneForWatts(this.smoothPowerW, this.telemetry.ftp);
     const zoneHex = parseInt(zone.color.replace('#', ''), 16);
 
     this.cyclist.update({
       dtSec,
-      cadenceRpm: this.telemetry.cadenceRpm,
-      speedKmh: this.telemetry.speedKmh,
-      powerW: this.telemetry.powerW,
+      cadenceRpm: this.smoothCadenceRpm,
+      speedKmh: this.smoothSpeedKmh,
+      powerW: this.smoothPowerW,
       ftp: this.telemetry.ftp,
       gradePct: frame.gradePct,
       zoneColorHex: zoneHex,
       isNight: this.config.timeOfDay === 'night',
     });
 
-    // Update animated road gradient chevrons & moving horizon/sun
     this.road.updateChevrons(this.visualDistanceM, this.elapsedSec);
     this.env.updateCenter(riderX, riderY, riderZ);
 
-    // Compute target camera position & look-at based on selected angle
+    // 3. Smooth frame-rate-independent dynamic FOV & camera tracking
     const mode = this.config.cameraMode;
     const targetFov =
       mode === 'pov'
-        ? 62
+        ? 60 + Math.min(3.5, this.smoothSpeedKmh * 0.06)
         : mode === 'aero'
-          ? 56 + Math.min(5, this.telemetry.speedKmh * 0.08)
-          : 50 + Math.min(3.5, this.telemetry.speedKmh * 0.05);
-    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
-      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dtSec * 3.5);
+          ? 53 + Math.min(4.5, this.smoothSpeedKmh * 0.07)
+          : 47 + Math.min(3.2, this.smoothSpeedKmh * 0.045);
+
+    if (Math.abs(this.camera.fov - targetFov) > 0.03) {
+      this.camera.fov = expDamp(this.camera.fov, targetFov, 4.2, dtSec);
       this.camera.updateProjectionMatrix();
     }
 
     if (mode === 'pov') {
-      // First-person cockpit from just above handlebar looking straight down the road
       this.desiredCamPos.set(
-        riderX + frame.tangent.x * 0.55 + frame.up.x * 1.46,
-        riderY + frame.tangent.y * 0.55 + frame.up.y * 1.46,
-        riderZ + frame.tangent.z * 0.55 + frame.up.z * 1.46,
+        riderX + frame.tangent.x * 0.54 + frame.up.x * 1.44,
+        riderY + frame.tangent.y * 0.54 + frame.up.y * 1.44,
+        riderZ + frame.tangent.z * 0.54 + frame.up.z * 1.44,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 22 + frame.up.x * 1.15,
-        riderY + frame.tangent.y * 22 + frame.up.y * 1.15,
-        riderZ + frame.tangent.z * 22 + frame.up.z * 1.15,
+        riderX + frame.tangent.x * 24 + frame.up.x * 1.12,
+        riderY + frame.tangent.y * 24 + frame.up.y * 1.12,
+        riderZ + frame.tangent.z * 24 + frame.up.z * 1.12,
       );
     } else if (mode === 'side') {
-      // Right-side drivetrain profile camera showing IK leg cadence & road gradient
       this.desiredCamPos.set(
-        riderX + frame.right.x * 3.6 + frame.tangent.x * 0.4 + frame.up.x * 1.35,
-        riderY + frame.right.y * 3.6 + frame.tangent.y * 0.4 + frame.up.y * 1.35,
-        riderZ + frame.right.z * 3.6 + frame.tangent.z * 0.4 + frame.up.z * 1.35,
+        riderX + frame.right.x * 3.55 + frame.tangent.x * 0.35 + frame.up.x * 1.32,
+        riderY + frame.right.y * 3.55 + frame.tangent.y * 0.35 + frame.up.y * 1.32,
+        riderZ + frame.right.z * 3.55 + frame.tangent.z * 0.35 + frame.up.z * 1.32,
       );
-      this.desiredLookAt.set(riderX, riderY + 0.95, riderZ);
+      this.desiredLookAt.set(riderX, riderY + 0.94, riderZ);
     } else if (mode === 'aero') {
-      // Low dramatic pro-peloton rear-right chase angle
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 2.65 + frame.right.x * 0.72 + frame.up.x * 1.25,
-        riderY - frame.tangent.y * 2.65 + frame.right.y * 0.72 + frame.up.y * 1.25,
-        riderZ - frame.tangent.z * 2.65 + frame.right.z * 0.72 + frame.up.z * 1.25,
+        riderX - frame.tangent.x * 2.6 + frame.right.x * 0.7 + frame.up.x * 1.24,
+        riderY - frame.tangent.y * 2.6 + frame.right.y * 0.7 + frame.up.y * 1.24,
+        riderZ - frame.tangent.z * 2.6 + frame.right.z * 0.7 + frame.up.z * 1.24,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 12 + frame.up.x * 1.05,
-        riderY + frame.tangent.y * 12 + frame.up.y * 1.05,
-        riderZ + frame.tangent.z * 12 + frame.up.z * 1.05,
+        riderX + frame.tangent.x * 13 + frame.up.x * 1.04,
+        riderY + frame.tangent.y * 13 + frame.up.y * 1.04,
+        riderZ + frame.tangent.z * 13 + frame.up.z * 1.04,
       );
     } else {
-      // Cinematic 3/4 rear-left Chase Cam (closely matches mockup framing: hero cyclist + sweeping road & mountains!)
+      // Cinematic 3/4 rear-left chase framing
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 3.35 - frame.right.x * 0.58 + frame.up.x * 1.62,
-        riderY - frame.tangent.y * 3.35 - frame.right.y * 0.58 + frame.up.y * 1.62,
-        riderZ - frame.tangent.z * 3.35 - frame.right.z * 0.58 + frame.up.z * 1.62,
+        riderX - frame.tangent.x * 3.4 - frame.right.x * 0.55 + frame.up.x * 1.58,
+        riderY - frame.tangent.y * 3.4 - frame.right.y * 0.55 + frame.up.y * 1.58,
+        riderZ - frame.tangent.z * 3.4 - frame.right.z * 0.55 + frame.up.z * 1.58,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 14 + frame.right.x * 0.35 + frame.up.x * 1.12,
-        riderY + frame.tangent.y * 14 + frame.right.y * 0.35 + frame.up.y * 1.12,
-        riderZ + frame.tangent.z * 14 + frame.right.z * 0.35 + frame.up.z * 1.12,
+        riderX + frame.tangent.x * 15 + frame.right.x * 0.32 + frame.up.x * 1.12,
+        riderY + frame.tangent.y * 15 + frame.right.y * 0.32 + frame.up.y * 1.12,
+        riderZ + frame.tangent.z * 15 + frame.right.z * 0.32 + frame.up.z * 1.12,
       );
     }
 
@@ -280,9 +428,10 @@ export class World3DEngine {
       this.smoothLookAt.copy(this.desiredLookAt);
       this.cameraPosInitialized = true;
     } else {
-      const damping = Math.min(1, dtSec * 6.5);
-      this.camera.position.lerp(this.desiredCamPos, damping);
-      this.smoothLookAt.lerp(this.desiredLookAt, damping);
+      const posAlpha = 1 - Math.exp(-8.5 * dtSec);
+      const lookAlpha = 1 - Math.exp(-10.5 * dtSec);
+      this.camera.position.lerp(this.desiredCamPos, posAlpha);
+      this.smoothLookAt.lerp(this.desiredLookAt, lookAlpha);
     }
 
     this.camera.lookAt(this.smoothLookAt);
@@ -290,13 +439,21 @@ export class World3DEngine {
   }
 
   dispose(): void {
+    this.disposed = true;
     if (this.rafId !== null) {
       cancelAnimationFrame(this.rafId);
       this.rafId = null;
     }
+    if (this.timerId !== null) {
+      clearTimeout(this.timerId);
+      this.timerId = null;
+    }
+    this.canvas.removeEventListener('webglcontextlost', this.onContextLostBound);
+    this.canvas.removeEventListener('webglcontextrestored', this.onContextRestoredBound);
     this.road?.dispose();
     this.env?.dispose();
     this.cyclist.dispose();
+    this.envRenderTarget?.dispose();
     this.renderer.dispose();
   }
 }

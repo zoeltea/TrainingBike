@@ -140,22 +140,24 @@ function createLandmarkSignTexture(name: string, distanceKm: string): THREE.Canv
   canvas.height = 160;
   const ctx = canvas.getContext('2d')!;
 
-  ctx.fillStyle = '#0f172a';
+  ctx.fillStyle = '#121417';
   ctx.fillRect(0, 0, 512, 160);
-  ctx.strokeStyle = '#38bdf8';
-  ctx.lineWidth = 7;
-  ctx.strokeRect(6, 6, 500, 148);
+  ctx.strokeStyle = 'rgba(244,244,242,0.22)';
+  ctx.lineWidth = 4;
+  ctx.strokeRect(4, 4, 504, 152);
 
-  ctx.fillStyle = '#0284c7';
-  ctx.fillRect(10, 10, 492, 40);
-  ctx.fillStyle = '#ffffff';
-  ctx.font = 'bold 22px system-ui, sans-serif';
+  // Crisp Signal Vermilion architectural top rule
+  ctx.fillStyle = '#f05423';
+  ctx.fillRect(4, 4, 504, 10);
+
+  ctx.fillStyle = '#8c919a';
+  ctx.font = '600 20px system-ui, sans-serif';
   ctx.textAlign = 'center';
-  ctx.fillText(`CHECKPOINT • ${distanceKm}`, 256, 38);
+  ctx.fillText(`SECTOR  ·  ${distanceKm}`, 256, 48);
 
-  ctx.fillStyle = '#f8fafc';
-  ctx.font = 'bold 34px system-ui, sans-serif';
-  ctx.fillText(name.slice(0, 26), 256, 110);
+  ctx.fillStyle = '#f4f4f2';
+  ctx.font = '700 36px system-ui, sans-serif';
+  ctx.fillText(name.slice(0, 26), 256, 114);
 
   const tex = new THREE.CanvasTexture(canvas);
   tex.colorSpace = THREE.SRGBColorSpace;
@@ -179,17 +181,18 @@ export function buildEnvironment3D(
   const group = new THREE.Group();
   const disposables: Array<{ dispose: () => void }> = [];
 
-  // 1. Atmospheric Lighting + Tight Shadow Frustum around Cyclist
-  const hemiLight = new THREE.HemisphereLight(0xdff2ff, 0x3b5c34, 1.15);
+  // 1. Calibrated 3-Point Outdoor Lighting + Tight Shadow Frustum around Cyclist
+  const hemiLight = new THREE.HemisphereLight(0xdff2ff, 0x3b5c34, 1.12);
   group.add(hemiLight);
 
-  const sunLight = new THREE.DirectionalLight(0xfff4db, 2.0);
+  const sunLight = new THREE.DirectionalLight(0xfff4db, 2.05);
   sunLight.castShadow = quality !== 'low';
   const shadowRes = quality === 'high' ? 2048 : 1024;
   sunLight.shadow.mapSize.set(shadowRes, shadowRes);
   sunLight.shadow.camera.near = 5;
   sunLight.shadow.camera.far = 140;
-  sunLight.shadow.bias = -0.0005;
+  sunLight.shadow.bias = -0.0004;
+  sunLight.shadow.normalBias = 0.025;
   const d = 24;
   sunLight.shadow.camera.left = -d;
   sunLight.shadow.camera.right = d;
@@ -197,6 +200,11 @@ export function buildEnvironment3D(
   sunLight.shadow.camera.bottom = -d;
   group.add(sunLight);
   group.add(sunLight.target);
+
+  // Subtle cool rear-side rim light to separate carbon bike & rider silhouette from sunlit terrain
+  const rimLight = new THREE.DirectionalLight(0xc8dcf0, 0.55);
+  group.add(rimLight);
+  group.add(rimLight.target);
 
   // 2. Procedural Sky Dome (follows rider so horizon never clips)
   const skyGeo = new THREE.SphereGeometry(1180, 32, 20);
@@ -398,18 +406,19 @@ export function buildEnvironment3D(
     }
   }
 
-  // Build InstancedMeshes with per-instance color variety
+  // Build InstancedMeshes with per-instance color variety & frustum safety
   if (pineTrunkMatrices.length > 0) {
     const trunkGeo = new THREE.CylinderGeometry(0.18, 0.30, 3.0, 6);
-    const trunkMat = new THREE.MeshLambertMaterial({ color: 0x5c4028 });
+    const trunkMat = new THREE.MeshStandardMaterial({ color: 0x5c4028, roughness: 0.92 });
     const trunkInst = new THREE.InstancedMesh(trunkGeo, trunkMat, pineTrunkMatrices.length);
     pineTrunkMatrices.forEach((m, i) => trunkInst.setMatrixAt(i, m));
     trunkInst.instanceMatrix.needsUpdate = true;
+    trunkInst.frustumCulled = false;
     group.add(trunkInst);
     disposables.push(trunkGeo, trunkMat);
 
     const tierGeo = new THREE.ConeGeometry(2.1, 3.1, 8);
-    const tierMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const tierMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.88, metalness: 0.0 });
     disposables.push(tierGeo, tierMat);
 
     for (const tierList of [pineTier1Matrices, pineTier2Matrices, pineTier3Matrices]) {
@@ -420,6 +429,7 @@ export function buildEnvironment3D(
       });
       inst.instanceMatrix.needsUpdate = true;
       if (inst.instanceColor) inst.instanceColor.needsUpdate = true;
+      inst.frustumCulled = false;
       if (quality === 'high') inst.castShadow = true;
       group.add(inst);
     }
@@ -427,13 +437,14 @@ export function buildEnvironment3D(
 
   if (broadCanopyMatrices.length > 0) {
     const btGeo = new THREE.CylinderGeometry(0.18, 0.28, 3.2, 6);
-    const btMat = new THREE.MeshLambertMaterial({ color: 0x62462d });
+    const btMat = new THREE.MeshStandardMaterial({ color: 0x62462d, roughness: 0.92 });
     const btInst = new THREE.InstancedMesh(btGeo, btMat, broadTrunkMatrices.length);
     broadTrunkMatrices.forEach((m, i) => btInst.setMatrixAt(i, m));
     btInst.instanceMatrix.needsUpdate = true;
+    btInst.frustumCulled = false;
 
     const bcGeo = new THREE.IcosahedronGeometry(1.45, 1);
-    const bcMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const bcMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86, metalness: 0.0 });
     const bcInst = new THREE.InstancedMesh(bcGeo, bcMat, broadCanopyMatrices.length);
     broadCanopyMatrices.forEach((m, i) => {
       bcInst.setMatrixAt(i, m);
@@ -441,6 +452,7 @@ export function buildEnvironment3D(
     });
     bcInst.instanceMatrix.needsUpdate = true;
     if (bcInst.instanceColor) bcInst.instanceColor.needsUpdate = true;
+    bcInst.frustumCulled = false;
     if (quality === 'high') bcInst.castShadow = true;
 
     group.add(btInst, bcInst);
@@ -449,7 +461,7 @@ export function buildEnvironment3D(
 
   if (bushMatrices.length > 0) {
     const bushGeo = new THREE.DodecahedronGeometry(0.85, 1);
-    const bushMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const bushMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.9, metalness: 0.0 });
     const bushInst = new THREE.InstancedMesh(bushGeo, bushMat, bushMatrices.length);
     bushMatrices.forEach((m, i) => {
       bushInst.setMatrixAt(i, m);
@@ -457,13 +469,14 @@ export function buildEnvironment3D(
     });
     bushInst.instanceMatrix.needsUpdate = true;
     if (bushInst.instanceColor) bushInst.instanceColor.needsUpdate = true;
+    bushInst.frustumCulled = false;
     group.add(bushInst);
     disposables.push(bushGeo, bushMat);
   }
 
   if (buildingWallMatrices.length > 0) {
     const wallGeo = new THREE.BoxGeometry(1, 1, 1);
-    const wallMat = new THREE.MeshLambertMaterial({ color: 0xffffff });
+    const wallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
     const wallInst = new THREE.InstancedMesh(wallGeo, wallMat, buildingWallMatrices.length);
     buildingWallMatrices.forEach((m, i) => {
       wallInst.setMatrixAt(i, m);
@@ -471,12 +484,14 @@ export function buildEnvironment3D(
     });
     wallInst.instanceMatrix.needsUpdate = true;
     if (wallInst.instanceColor) wallInst.instanceColor.needsUpdate = true;
+    wallInst.frustumCulled = false;
 
     const roofGeo = new THREE.ConeGeometry(1, 1, 4);
-    const roofMat = new THREE.MeshLambertMaterial({ color: 0x9c4a32 });
+    const roofMat = new THREE.MeshStandardMaterial({ color: 0x9c4a32, roughness: 0.82 });
     const roofInst = new THREE.InstancedMesh(roofGeo, roofMat, buildingRoofMatrices.length);
     buildingRoofMatrices.forEach((m, i) => roofInst.setMatrixAt(i, m));
     roofInst.instanceMatrix.needsUpdate = true;
+    roofInst.frustumCulled = false;
 
     group.add(wallInst, roofInst);
     disposables.push(wallGeo, wallMat, roofGeo, roofMat);
@@ -484,8 +499,8 @@ export function buildEnvironment3D(
 
   // 6. 3D Roadside Landmark Checkpoint Signs
   if (route.landmarks && route.landmarks.length > 0) {
-    const postGeo = new THREE.CylinderGeometry(0.10, 0.10, 4.2, 8);
-    const postMat = new THREE.MeshStandardMaterial({ color: 0x38bdf8, metalness: 0.5, roughness: 0.35 });
+    const postGeo = new THREE.CylinderGeometry(0.09, 0.09, 4.2, 8);
+    const postMat = new THREE.MeshStandardMaterial({ color: 0x262a31, metalness: 0.65, roughness: 0.35 });
     const boardGeo = new THREE.PlaneGeometry(4.8, 1.5);
     disposables.push(postGeo, postMat, boardGeo);
 
@@ -536,29 +551,35 @@ export function buildEnvironment3D(
       hemiLight.intensity = 1.0;
       sunLight.color.setHex(0xff9248);
       sunLight.intensity = 2.25;
+      rimLight.color.setHex(0x8fa4d4);
+      rimLight.intensity = 0.52;
       nearRidgeMat.color.setHex(0x52374f);
       farRidgeMat.color.setHex(0x8c5666);
       groundMat.color.setHex(0x283626);
     } else if (timeOfDay === 'night') {
-      scene.background = new THREE.Color(0x060c1a);
-      scene.fog = new THREE.FogExp2(0x0c172b, fogDensity * 1.45);
-      hemiLight.color.setHex(0x38bdf8);
-      hemiLight.groundColor.setHex(0x0b1322);
-      hemiLight.intensity = 0.62;
-      sunLight.color.setHex(0x93c5fd);
+      scene.background = new THREE.Color(0x090b0f);
+      scene.fog = new THREE.FogExp2(0x10141c, fogDensity * 1.4);
+      hemiLight.color.setHex(0x7c98b8);
+      hemiLight.groundColor.setHex(0x0c0f15);
+      hemiLight.intensity = 0.52;
+      sunLight.color.setHex(0xb8cbe0);
       sunLight.intensity = 0.85;
-      nearRidgeMat.color.setHex(0x101d32);
-      farRidgeMat.color.setHex(0x182b47);
-      groundMat.color.setHex(0x0b1615);
+      rimLight.color.setHex(0x4b6380);
+      rimLight.intensity = 0.35;
+      nearRidgeMat.color.setHex(0x131924);
+      farRidgeMat.color.setHex(0x1b2434);
+      groundMat.color.setHex(0x0c1310);
     } else {
-      // Golden sunlit misty highland morning (closely matches mockup!)
+      // Golden sunlit misty highland morning
       scene.background = new THREE.Color(0xbcd7e6);
       scene.fog = new THREE.FogExp2(0xd5e4e6, fogDensity);
       hemiLight.color.setHex(0xebf6ff);
       hemiLight.groundColor.setHex(0x466b3a);
-      hemiLight.intensity = 1.25;
+      hemiLight.intensity = 1.22;
       sunLight.color.setHex(0xfff1d6);
       sunLight.intensity = 2.15;
+      rimLight.color.setHex(0xd4e8fa);
+      rimLight.intensity = 0.58;
       nearRidgeMat.color.setHex(0x5d8274);
       farRidgeMat.color.setHex(0x9cb8c2);
       groundMat.color.setHex(0x3a613c);
@@ -572,6 +593,9 @@ export function buildEnvironment3D(
     sunLight.position.set(x - 28, y + 48, z - 22);
     sunLight.target.position.set(x, y, z);
     sunLight.target.updateMatrixWorld();
+    rimLight.position.set(x + 26, y + 20, z + 24);
+    rimLight.target.position.set(x, y, z);
+    rimLight.target.updateMatrixWorld();
   };
 
   const dispose = () => {

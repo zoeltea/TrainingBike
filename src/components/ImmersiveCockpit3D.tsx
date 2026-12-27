@@ -1,25 +1,28 @@
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import {
   ArrowLeft,
   ArrowRight,
   ArrowUp,
-  Camera,
-  Flame,
-  Gauge,
+  ChevronDown,
+  ChevronUp,
+  Eye,
+  EyeOff,
   Globe,
-  Heart,
+  Map as MapIcon,
   Maximize,
   Minimize,
   Minus,
   Moon,
+  Pause,
+  Play,
   Plus,
   RotateCcw,
   SkipBack,
   SkipForward,
+  Square,
   Sun,
   Sunrise,
   TrendingUp,
-  Zap,
 } from 'lucide-react';
 import type {
   CameraAngleMode,
@@ -70,6 +73,10 @@ interface ImmersiveCockpit3DProps {
   onOpenMap: () => void;
   onUTurn: () => void;
   onChooseJunction: (toNodeId: string) => void;
+  onStartRide?: () => void;
+  onPauseRide?: () => void;
+  onResumeRide?: () => void;
+  onFinishRide?: () => void;
 }
 
 const CAMERA_OPTIONS: Array<{ id: CameraAngleMode; label: string; keyHint: string }> = [
@@ -105,14 +112,23 @@ export function ImmersiveCockpit3D({
   onOpenMap,
   onUTurn,
   onChooseJunction,
+  onStartRide,
+  onPauseRide,
+  onResumeRide,
+  onFinishRide,
 }: ImmersiveCockpit3DProps) {
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [isFullscreen, setIsFullscreen] = useState(false);
+  const [hudVisible, setHudVisible] = useState(true);
+  const [dockExpanded, setDockExpanded] = useState(true);
+  const [showMiniMap, setShowMiniMap] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true,
+  );
 
   const quality: GraphicsQuality = profile.graphicsQuality ?? 'medium';
   const timeOfDay: WorldTimeOfDay = profile.worldTimeOfDay ?? 'morning';
-  const jerseyColor = profile.jerseyColor ?? '#06b6d4';
-  const bikeColor = profile.bikeColor ?? '#e2e8f0';
+  const jerseyColor = profile.jerseyColor ?? '#f05423';
+  const bikeColor = profile.bikeColor ?? '#1b1d22';
 
   const displayedPower =
     powerSmoothing === '1s'
@@ -133,16 +149,73 @@ export function ImmersiveCockpit3D({
     junctionChoices.length > 0 &&
     (remainingToJunctionM === null || remainingToJunctionM <= 350);
 
-  // Keyboard shortcuts: 1-4 for cameras, ArrowLeft/Up/Right for Free Ride junctions
+  // Dual-mode Fullscreen: instant viewport expansion + native Fullscreen API when allowed
+  const enterFullscreen = useCallback(async () => {
+    setIsFullscreen(true);
+    if (stageRef.current && !document.fullscreenElement && stageRef.current.requestFullscreen) {
+      await stageRef.current.requestFullscreen().catch(() => undefined);
+    }
+  }, []);
+
+  const exitFullscreen = useCallback(async () => {
+    setIsFullscreen(false);
+    if (document.fullscreenElement && document.exitFullscreen) {
+      await document.exitFullscreen().catch(() => undefined);
+    }
+  }, []);
+
+  const toggleFullscreen = useCallback(() => {
+    if (isFullscreen) {
+      void exitFullscreen();
+    } else {
+      void enterFullscreen();
+    }
+  }, [isFullscreen, enterFullscreen, exitFullscreen]);
+
+  // Sync when user exits native browser fullscreen via browser UI or ESC
+  useEffect(() => {
+    const onFsChange = () => {
+      if (!document.fullscreenElement) {
+        setIsFullscreen(false);
+      }
+    };
+    document.addEventListener('fullscreenchange', onFsChange);
+    return () => document.removeEventListener('fullscreenchange', onFsChange);
+  }, []);
+
+  // Lock page scroll behind viewport fullscreen
+  useEffect(() => {
+    if (!isFullscreen) return;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+    return () => {
+      document.body.style.overflow = prevOverflow;
+    };
+  }, [isFullscreen]);
+
+  // Keyboard shortcuts: 1-4 cameras, F fullscreen, ESC exit fullscreen, H toggle HUD, Arrow keys for junctions
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
-      if (e.target instanceof HTMLInputElement || e.target instanceof HTMLSelectElement || e.target instanceof HTMLTextAreaElement) {
+      if (
+        e.target instanceof HTMLInputElement ||
+        e.target instanceof HTMLSelectElement ||
+        e.target instanceof HTMLTextAreaElement
+      ) {
+        return;
+      }
+      if (e.key === 'Escape' && isFullscreen) {
+        void exitFullscreen();
+        return;
+      }
+      if (e.key === 'f' || e.key === 'F') {
+        toggleFullscreen();
         return;
       }
       if (e.key === '1') onChangeCamera('chase');
       else if (e.key === '2') onChangeCamera('aero');
       else if (e.key === '3') onChangeCamera('side');
       else if (e.key === '4') onChangeCamera('pov');
+      else if (e.key === 'h' || e.key === 'H') setHudVisible((v) => !v);
       else if (showJunctions) {
         if (e.key === 'ArrowLeft') {
           const left = junctionChoices.find((c) => c.turnDirection === 'left') ?? junctionChoices[0];
@@ -160,34 +233,289 @@ export function ImmersiveCockpit3D({
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onChangeCamera, showJunctions, junctionChoices, onChooseJunction]);
+  }, [
+    isFullscreen,
+    exitFullscreen,
+    toggleFullscreen,
+    onChangeCamera,
+    showJunctions,
+    junctionChoices,
+    onChooseJunction,
+  ]);
 
-  useEffect(() => {
-    const onFsChange = () => setIsFullscreen(Boolean(document.fullscreenElement));
-    document.addEventListener('fullscreenchange', onFsChange);
-    return () => document.removeEventListener('fullscreenchange', onFsChange);
-  }, []);
+  const slopeAngleDeg = Math.max(-24, Math.min(34, -liveGrade * 2.5));
 
-  const toggleFullscreen = async () => {
-    if (!stageRef.current) return;
-    if (!document.fullscreenElement) {
-      await stageRef.current.requestFullscreen().catch(() => undefined);
-    } else {
-      await document.exitFullscreen().catch(() => undefined);
-    }
-  };
+  // Reusable Gradient + ERG Interval block (rendered inside flex/grid slots so it NEVER overlaps Power or Map)
+  const renderGradientBlock = (compact = false) => (
+    <div className={`flex flex-col ${compact ? 'items-stretch' : 'items-center'} gap-1.5 min-w-0 max-w-full`}>
+      <div
+        className={`flex items-center gap-2.5 ${
+          compact ? 'px-3 py-1.5' : 'px-3.5 py-2'
+        } rounded-lg bg-[#101215]/92 border border-white/10 shadow-xl pointer-events-auto max-w-full`}
+      >
+        <span
+          className="w-1 self-stretch rounded-full shrink-0"
+          style={{ backgroundColor: gradeTheme.hex }}
+        />
+        <TrendingUp
+          className="w-4 h-4 shrink-0 transition-transform duration-300"
+          style={{ color: gradeTheme.hex, transform: `rotate(${slopeAngleDeg}deg)` }}
+        />
+        <div className="flex items-baseline gap-2 min-w-0">
+          <span
+            className={`font-display ${compact ? 'text-2xl' : 'text-3xl'} font-bold tabular-nums leading-none shrink-0`}
+            style={{ color: gradeTheme.hex }}
+          >
+            {liveGrade >= 0 ? '+' : ''}
+            {liveGrade.toFixed(1)}%
+          </span>
+          <div className="text-[11px] leading-tight min-w-0">
+            <div className="font-medium text-[#f4f4f2] truncate">{gradeTheme.label}</div>
+            <div className="text-[10px] font-mono text-[#8c919a] tabular-nums truncate">
+              150m:{' '}
+              <span style={{ color: upcomingTheme.hex }}>
+                {routeState.upcomingGradePct >= 0 ? '+' : ''}
+                {routeState.upcomingGradePct.toFixed(1)}%
+              </span>
+              {' · '}+{Math.round(telemetry.elevationGainM)}m
+            </div>
+          </div>
+        </div>
+      </div>
 
-  // Visual tilt angle for slope arrow icon (-25deg to +35deg)
-  const slopeAngleDeg = Math.max(-25, Math.min(35, -liveGrade * 2.6));
+      {/* Active ERG Workout Strip */}
+      {rideMode === 'erg' && workoutSnap && workoutSnap.currentSegment && (
+        <div className="px-3 py-1.5 rounded-lg bg-[#101215]/92 border border-white/10 text-xs flex flex-wrap items-center justify-center gap-2 pointer-events-auto shadow-xl max-w-full">
+          <span className="font-medium text-[#f4f4f2] truncate max-w-[140px]">
+            {workoutSnap.currentSegment.label}
+          </span>
+          <span className="font-mono font-semibold text-[#f05423] tabular-nums">
+            {formatDuration(workoutSnap.segmentRemainingSec)}
+          </span>
+          <div className="flex items-center gap-0.5 border-l border-white/10 pl-2">
+            <button
+              onClick={() => onAdjustBias(-5)}
+              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+              title="-5% Intensitas"
+            >
+              <Minus className="w-3 h-3" />
+            </button>
+            <span className="text-[11px] font-mono text-[#f4f4f2] tabular-nums min-w-[34px] text-center">
+              {intensityBiasPct}%
+            </span>
+            <button
+              onClick={() => onAdjustBias(5)}
+              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+              title="+5% Intensitas"
+            >
+              <Plus className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => onSkipBlock(-1)}
+              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+              title="Blok Sebelumnya"
+            >
+              <SkipBack className="w-3 h-3" />
+            </button>
+            <button
+              onClick={() => onSkipBlock(1)}
+              className="p-1 rounded hover:bg-white/10 text-[#c7cbd1] cursor-pointer"
+              title="Blok Berikutnya"
+            >
+              <SkipForward className="w-3 h-3" />
+            </button>
+          </div>
+        </div>
+      )}
+
+      {rideMode === 'erg' && workoutSnap?.currentSegment?.cueText && !compact && (
+        <div className="px-3 py-1 rounded bg-[#101215]/90 border border-white/10 text-[11px] text-[#f4f4f2] max-w-full truncate">
+          {workoutSnap.currentSegment.cueText}
+        </div>
+      )}
+    </div>
+  );
+
+  // Reusable Fullscreen + HUD + Map Quick Action Strip
+  const renderTopActions = (showMapButton = true) => (
+    <div className="flex flex-wrap items-center justify-end gap-1.5 pointer-events-auto">
+      {/* Quick session control while in Fullscreen */}
+      {isFullscreen && rideStatus === 'idle' && onStartRide && (
+        <button
+          onClick={onStartRide}
+          className="px-2.5 py-1.5 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+        >
+          <Play className="w-3 h-3 fill-current" /> Mulai
+        </button>
+      )}
+      {isFullscreen && rideStatus === 'running' && onPauseRide && (
+        <button
+          onClick={onPauseRide}
+          className="px-2.5 py-1.5 rounded-lg bg-[#101215]/92 hover:bg-[#1f2329] border border-white/15 text-[#f4f4f2] text-[11px] font-medium inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+        >
+          <Pause className="w-3 h-3 fill-current" /> Pause
+        </button>
+      )}
+      {isFullscreen && rideStatus === 'paused' && onResumeRide && (
+        <>
+          <button
+            onClick={onResumeRide}
+            className="px-2.5 py-1.5 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer shadow-lg"
+          >
+            <Play className="w-3 h-3 fill-current" /> Lanjut
+          </button>
+          {onFinishRide && (
+            <button
+              onClick={onFinishRide}
+              className="px-2.5 py-1.5 rounded-lg bg-[#101215]/92 hover:bg-[#1f2329] border border-white/15 text-[#f4f4f2] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-lg"
+            >
+              <Square className="w-2.5 h-2.5 fill-current" /> Simpan
+            </button>
+          )}
+        </>
+      )}
+
+      {showMapButton && hudVisible && (
+        <button
+          onClick={() => setShowMiniMap((v) => !v)}
+          className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors shadow-lg ${
+            showMiniMap
+              ? 'bg-[#1a1d22]/94 border-white/15 text-[#f4f4f2]'
+              : 'bg-[#101215]/90 border-white/10 text-[#8c919a] hover:text-[#f4f4f2]'
+          }`}
+          title={showMiniMap ? 'Sembunyikan Mini-Map' : 'Tampilkan Mini-Map'}
+        >
+          <MapIcon className="w-3.5 h-3.5 text-[#f05423]" />
+          <span className="hidden @[440px]:inline">{showMiniMap ? 'Map' : 'Map'}</span>
+        </button>
+      )}
+
+      <button
+        onClick={() => setHudVisible((v) => !v)}
+        className="px-2 py-1.5 rounded-lg bg-[#101215]/90 hover:bg-[#1b1e24] border border-white/12 text-[#c7cbd1] hover:text-[#f4f4f2] text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer shadow-lg"
+        title={hudVisible ? 'Mode Bersih / Sembunyikan HUD (H)' : 'Tampilkan HUD (H)'}
+      >
+        {hudVisible ? <EyeOff className="w-3.5 h-3.5" /> : <Eye className="w-3.5 h-3.5 text-[#f05423]" />}
+        <span className="hidden @[480px]:inline">{hudVisible ? 'HUD' : 'Tampilkan HUD'}</span>
+      </button>
+
+      <button
+        onClick={toggleFullscreen}
+        className={`px-2.5 py-1.5 rounded-lg border text-[11px] font-semibold inline-flex items-center gap-1.5 cursor-pointer transition-colors shadow-lg ${
+          isFullscreen
+            ? 'bg-[#f05423] hover:bg-[#ff6434] border-[#f05423] text-[#f4f4f2]'
+            : 'bg-[#101215]/92 hover:bg-[#1f2329] border-white/15 text-[#f4f4f2]'
+        }`}
+        title={isFullscreen ? 'Keluar Full Screen (F / ESC)' : 'Layar Penuh 3D (F)'}
+      >
+        {isFullscreen ? <Minimize className="w-3.5 h-3.5" /> : <Maximize className="w-3.5 h-3.5 text-[#f05423]" />}
+        <span>{isFullscreen ? 'Keluar' : 'Full Screen'}</span>
+      </button>
+    </div>
+  );
+
+  // Reusable Desktop/Tablet Precision Telemetry Card
+  const renderTelemetryCard = () => (
+    <div className="w-full rounded-lg bg-[#101215]/92 border border-white/10 overflow-hidden shadow-2xl pointer-events-auto">
+      <div className="h-[3px] w-full" style={{ backgroundColor: powerZone.color }} />
+
+      <div className="p-3 space-y-2.5">
+        {/* Primary Power Readout */}
+        <div className="flex items-start justify-between gap-2">
+          <div className="min-w-0">
+            <div className="flex items-center gap-1.5 text-[10px] font-mono uppercase tracking-[0.14em] text-[#8c919a]">
+              <span>Power</span>
+              <span style={{ color: powerZone.color }} className="font-semibold">
+                {powerZone.shortName}
+              </span>
+            </div>
+            <div className="flex items-baseline gap-1 mt-0.5">
+              <span className="font-display text-4xl @[1080px]:text-5xl font-bold text-[#f4f4f2] tabular-nums leading-none">
+                {displayedPower}
+              </span>
+              <span className="text-[11px] font-mono text-[#8c919a]">W</span>
+            </div>
+          </div>
+
+          <div className="text-right space-y-1 shrink-0">
+            <div className="inline-flex rounded bg-[#181b20] p-0.5 text-[9px] font-mono border border-white/[0.06]">
+              {(['1s', '3s', '10s'] as PowerSmoothing[]).map((sm) => (
+                <button
+                  key={sm}
+                  onClick={() => onChangeSmoothing(sm)}
+                  className={`px-1.5 py-0.5 rounded-sm cursor-pointer transition-colors ${
+                    powerSmoothing === sm ? 'bg-[#2a2f38] text-[#f4f4f2]' : 'text-[#6c727c] hover:text-[#c7cbd1]'
+                  }`}
+                >
+                  {sm}
+                </button>
+              ))}
+            </div>
+            <div className="text-[11px] font-mono text-[#f4f4f2] tabular-nums">{wPerKg} W/kg</div>
+            {rideMode === 'erg' && workoutSnap && !workoutSnap.isFreeRide && (
+              <div className="text-[10px] font-mono text-amber-400 tabular-nums">
+                TGT {workoutSnap.targetPowerW}W
+              </div>
+            )}
+          </div>
+        </div>
+
+        {/* Secondary Cadence / HR / Speed */}
+        <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/[0.08]">
+          <div>
+            <div className="text-[9px] font-mono uppercase tracking-[0.1em] text-[#8c919a]">RPM</div>
+            <div className="font-display text-xl @[1080px]:text-2xl font-bold text-[#f4f4f2] tabular-nums leading-tight">
+              {telemetry.cadenceRpm}
+            </div>
+          </div>
+          <div>
+            <div className="text-[9px] font-mono uppercase tracking-[0.1em] text-[#8c919a] flex items-center gap-1">
+              <span>BPM</span>
+              {telemetry.heartRateBpm > 0 && (
+                <span style={{ color: hrZone.color }}>{hrZone.shortName}</span>
+              )}
+            </div>
+            <div className="font-display text-xl @[1080px]:text-2xl font-bold text-[#f4f4f2] tabular-nums leading-tight">
+              {telemetry.heartRateBpm > 0 ? telemetry.heartRateBpm : '—'}
+            </div>
+          </div>
+          <div>
+            <div className="text-[9px] font-mono uppercase tracking-[0.1em] text-[#8c919a]">KM/H</div>
+            <div className="font-display text-xl @[1080px]:text-2xl font-bold text-[#f4f4f2] tabular-nums leading-tight">
+              {telemetry.speedKmh.toFixed(1)}
+            </div>
+          </div>
+        </div>
+
+        {/* Trip Totals */}
+        <div className="grid grid-cols-3 gap-1.5 pt-2 border-t border-white/[0.08] font-mono text-[11px] tabular-nums">
+          <div>
+            <span className="text-[9px] text-[#6c727c] block">DIST</span>
+            <span className="text-[#f4f4f2]">{(telemetry.distanceM / 1000).toFixed(2)}</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-[#6c727c] block">ELEV</span>
+            <span className="text-[#f4f4f2]">{Math.round(routeState.elevationM)}m</span>
+          </div>
+          <div>
+            <span className="text-[9px] text-[#6c727c] block">TIME</span>
+            <span className="text-[#f4f4f2]">{formatDuration(telemetry.elapsedSec)}</span>
+          </div>
+        </div>
+      </div>
+    </div>
+  );
 
   return (
     <div
       ref={stageRef}
-      className={`relative w-full rounded-2xl overflow-hidden border border-slate-800 bg-[#090d16] shadow-2xl ${
-        isFullscreen ? 'h-screen rounded-none border-0' : 'h-[560px] lg:h-[620px]'
+      className={`@container overflow-hidden bg-[#0c0d0f] select-none ${
+        isFullscreen
+          ? 'fixed inset-0 z-[60] w-screen h-dvh rounded-none border-0'
+          : 'relative w-full rounded-xl border border-white/[0.08] h-[480px] sm:h-[550px] lg:h-[630px]'
       }`}
     >
-      {/* 60 FPS Three.js 3D Virtual World */}
+      {/* 60/120 FPS Three.js 3D Virtual World */}
       <CyclistScene3D
         route={activeRoute}
         distanceM={telemetry.distanceM}
@@ -204,356 +532,336 @@ export function ImmersiveCockpit3D({
         bikeColor={bikeColor}
       />
 
-      {/* TOP-LEFT GLASS TELEMETRY HUD */}
-      <div className="absolute top-3 left-3 z-20 w-64 sm:w-72 rounded-2xl bg-slate-950/75 backdrop-blur-md border border-white/10 p-3.5 space-y-2.5 shadow-xl">
-        {/* Power Row */}
-        <div className="flex items-start justify-between">
-          <div>
-            <div className="flex items-center gap-1.5">
-              <Zap className="w-3.5 h-3.5" style={{ color: powerZone.color }} />
-              <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400">
-                Power
-              </span>
-              <span
-                className="px-1.5 py-0.5 text-[9px] font-black rounded text-slate-950"
-                style={{ backgroundColor: powerZone.color }}
-              >
-                {powerZone.shortName}
-              </span>
+      {/* STRUCTURED NON-OVERLAPPING RESPONSIVE HUD SHELL */}
+      <div className="pointer-events-none absolute inset-0 z-20 flex flex-col justify-between p-2.5 @[620px]:p-3.5 gap-2 overflow-hidden">
+        {/* === TOP HUD ZONE === */}
+        {!hudVisible ? (
+          /* Minimal floating exit/restore bar when HUD is hidden for pure 3D Cinema view */
+          <div className="flex justify-end w-full">{renderTopActions(false)}</div>
+        ) : (
+          <div className="w-full min-w-0">
+            {/* TIER 1: COMPACT (< 620px stage width — mobile & narrow viewports, ZERO overlap) */}
+            <div className="flex flex-col gap-1.5 @[620px]:hidden">
+              <div className="flex items-center justify-between gap-2">
+                <div className="px-2.5 py-1 rounded-lg bg-[#101215]/90 border border-white/10 text-[10px] font-mono text-[#c7cbd1] truncate max-w-[48%] pointer-events-auto">
+                  {activeRoute.name}
+                </div>
+                {renderTopActions(true)}
+              </div>
+
+              {/* Compact Unified Power + Gradient Strip */}
+              <div className="grid grid-cols-2 gap-1.5 pointer-events-auto">
+                {/* Compact Power Cell */}
+                <div className="rounded-lg bg-[#101215]/92 border border-white/10 overflow-hidden shadow-lg">
+                  <div className="h-[2.5px] w-full" style={{ backgroundColor: powerZone.color }} />
+                  <div className="px-2.5 py-1.5">
+                    <div className="flex items-baseline justify-between gap-1">
+                      <div className="flex items-baseline gap-1">
+                        <span className="font-display text-3xl font-bold text-[#f4f4f2] tabular-nums leading-none">
+                          {displayedPower}
+                        </span>
+                        <span className="text-[10px] font-mono text-[#8c919a]">W</span>
+                      </div>
+                      <span className="text-[10px] font-mono font-semibold" style={{ color: powerZone.color }}>
+                        {powerZone.shortName} · {wPerKg}
+                      </span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 mt-1 pt-1 border-t border-white/[0.07] font-mono text-[10px] text-[#c7cbd1] tabular-nums">
+                      <span>{telemetry.cadenceRpm} rpm</span>
+                      <span>{telemetry.heartRateBpm > 0 ? `${telemetry.heartRateBpm} bpm` : '—'}</span>
+                      <span>{telemetry.speedKmh.toFixed(1)} km/h</span>
+                    </div>
+                  </div>
+                </div>
+
+                {/* Compact Gradient + Trip Cell */}
+                <div className="rounded-lg bg-[#101215]/92 border border-white/10 overflow-hidden shadow-lg">
+                  <div className="h-[2.5px] w-full" style={{ backgroundColor: gradeTheme.hex }} />
+                  <div className="px-2.5 py-1.5">
+                    <div className="flex items-baseline justify-between gap-1">
+                      <span
+                        className="font-display text-3xl font-bold tabular-nums leading-none"
+                        style={{ color: gradeTheme.hex }}
+                      >
+                        {liveGrade >= 0 ? '+' : ''}
+                        {liveGrade.toFixed(1)}%
+                      </span>
+                      <span className="text-[10px] text-[#c7cbd1] truncate">{gradeTheme.label}</span>
+                    </div>
+                    <div className="flex items-center justify-between gap-1 mt-1 pt-1 border-t border-white/[0.07] font-mono text-[10px] text-[#8c919a] tabular-nums">
+                      <span>{(telemetry.distanceM / 1000).toFixed(2)} km</span>
+                      <span>+{Math.round(telemetry.elevationGainM)}m</span>
+                      <span>{formatDuration(telemetry.elapsedSec)}</span>
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {/* Compact ERG strip on mobile if active */}
+              {rideMode === 'erg' && workoutSnap && workoutSnap.currentSegment && (
+                <div className="px-2.5 py-1 rounded-lg bg-[#101215]/92 border border-white/10 text-[11px] flex items-center justify-between gap-2 pointer-events-auto">
+                  <span className="truncate text-[#f4f4f2] font-medium">
+                    {workoutSnap.currentSegment.label} ·{' '}
+                    <span className="font-mono text-[#f05423]">{formatDuration(workoutSnap.segmentRemainingSec)}</span>
+                  </span>
+                  <div className="flex items-center gap-1 shrink-0">
+                    <button onClick={() => onAdjustBias(-5)} className="p-0.5 text-[#c7cbd1] cursor-pointer"><Minus className="w-3 h-3" /></button>
+                    <span className="font-mono text-[10px] text-[#f4f4f2]">{intensityBiasPct}%</span>
+                    <button onClick={() => onAdjustBias(5)} className="p-0.5 text-[#c7cbd1] cursor-pointer"><Plus className="w-3 h-3" /></button>
+                    <button onClick={() => onSkipBlock(1)} className="p-0.5 text-[#c7cbd1] cursor-pointer"><SkipForward className="w-3 h-3" /></button>
+                  </div>
+                </div>
+              )}
+
+              {/* Compact toggleable PiP Map cleanly in flow below telemetry */}
+              {showMiniMap && (
+                <div className="self-end w-44 pointer-events-auto">
+                  <RouteMapView
+                    route={activeRoute}
+                    currentDistanceM={telemetry.distanceM}
+                    height={104}
+                    variant="pip"
+                    isOnline={isOnline}
+                    onExpandClick={onOpenMap}
+                  />
+                </div>
+              )}
             </div>
-            <div className="flex items-baseline gap-1 mt-0.5">
-              <span className="text-4xl font-black text-white tabular-nums leading-none">
-                {displayedPower}
-              </span>
-              <span className="text-xs font-semibold text-slate-400">W</span>
+
+            {/* TIER 2: MEDIUM (620px – 899px stage width — 2-column layout, ZERO overlap) */}
+            <div className="hidden @[620px]:flex @[900px]:hidden items-start justify-between gap-3 w-full min-w-0">
+              <div className="w-[228px] shrink-0 flex flex-col gap-2">
+                {renderTelemetryCard()}
+                {renderGradientBlock(true)}
+              </div>
+
+              <div className="flex flex-col items-end gap-2 shrink-0 max-w-[230px]">
+                {renderTopActions(true)}
+                {showMiniMap && (
+                  <div className="w-[208px] pointer-events-auto">
+                    <RouteMapView
+                      route={activeRoute}
+                      currentDistanceM={telemetry.distanceM}
+                      height={132}
+                      variant="pip"
+                      isOnline={isOnline}
+                      onExpandClick={onOpenMap}
+                    />
+                  </div>
+                )}
+              </div>
+            </div>
+
+            {/* TIER 3: WIDE (>= 900px stage width & Fullscreen — 3-column CSS Grid, ZERO overlap) */}
+            <div className="hidden @[900px]:grid grid-cols-[232px_minmax(0,1fr)_224px] @[1120px]:grid-cols-[252px_minmax(0,1fr)_248px] items-start gap-3 w-full min-w-0">
+              {/* Col 1: Precision Telemetry */}
+              <div className="min-w-0">{renderTelemetryCard()}</div>
+
+              {/* Col 2: Gradient & ERG Interval Bar (strictly bounded inside center grid track) */}
+              <div className="min-w-0 justify-self-center max-w-full">{renderGradientBlock(false)}</div>
+
+              {/* Col 3: Fullscreen Actions + Collapsible PiP Mini-Map */}
+              <div className="min-w-0 flex flex-col items-end gap-2">
+                {renderTopActions(true)}
+                {showMiniMap && (
+                  <div className="w-full pointer-events-auto">
+                    <RouteMapView
+                      route={activeRoute}
+                      currentDistanceM={telemetry.distanceM}
+                      height={146}
+                      variant="pip"
+                      isOnline={isOnline}
+                      onExpandClick={onOpenMap}
+                    />
+                  </div>
+                )}
+              </div>
             </div>
           </div>
+        )}
 
-          <div className="text-right space-y-1">
-            <div className="inline-flex rounded bg-slate-900/90 p-0.5 text-[9px]">
-              {(['1s', '3s', '10s'] as PowerSmoothing[]).map((sm) => (
-                <button
-                  key={sm}
-                  onClick={() => onChangeSmoothing(sm)}
-                  className={`px-1 py-0.5 rounded font-bold cursor-pointer ${
-                    powerSmoothing === sm ? 'bg-slate-700 text-white' : 'text-slate-500'
-                  }`}
-                >
-                  {sm}
-                </button>
-              ))}
-            </div>
-            <div className="text-xs font-bold text-slate-200 tabular-nums">{wPerKg} W/kg</div>
-            {rideMode === 'erg' && workoutSnap && !workoutSnap.isFreeRide && (
-              <div className="text-[11px] font-bold text-amber-300 tabular-nums">
-                Target {workoutSnap.targetPowerW} W
+        {/* === LOWER ZONE: FREE RIDE JUNCTIONS + COLLAPSIBLE BOTTOM CONTROL DOCK === */}
+        {hudVisible && (
+          <div className="flex flex-col items-stretch gap-2 mt-auto min-w-0">
+            {/* Free Ride Turn-by-Turn Junction Choices (in-flow above dock so zero overlap) */}
+            {showJunctions && (
+              <div className="flex flex-col items-center gap-1.5 pointer-events-auto">
+                <div className="px-3 py-1 rounded bg-[#101215]/94 border border-white/15 text-[11px] font-mono text-[#f4f4f2] text-center">
+                  Persimpangan {remainingToJunctionM !== null ? `· ${remainingToJunctionM}m` : ''} · Pilih Arah (← / ↑ / →)
+                </div>
+                <div className="flex flex-wrap items-center justify-center gap-2">
+                  {junctionChoices.map((ch) => {
+                    const gTheme = getGradientTheme(ch.avgGradePct);
+                    const DirIcon =
+                      ch.turnDirection === 'left'
+                        ? ArrowLeft
+                        : ch.turnDirection === 'right'
+                          ? ArrowRight
+                          : ArrowUp;
+                    return (
+                      <button
+                        key={ch.edgeId}
+                        onClick={() => onChooseJunction(ch.toNodeId)}
+                        className="px-3 py-1.5 rounded-lg bg-[#101215]/94 hover:bg-[#1b1e24] border border-white/15 text-left transition-colors cursor-pointer flex items-center gap-2 shadow-xl"
+                      >
+                        <div className="w-6 h-6 rounded bg-[#f05423] text-[#f4f4f2] flex items-center justify-center shrink-0">
+                          <DirIcon className="w-3.5 h-3.5 stroke-[2.2]" />
+                        </div>
+                        <div>
+                          <div className="text-xs font-semibold text-[#f4f4f2] leading-tight">{ch.toNodeName}</div>
+                          <div className="text-[10px] font-mono text-[#8c919a] flex items-center gap-1.5">
+                            <span>{(ch.distanceM / 1000).toFixed(1)} km</span>
+                            <span>·</span>
+                            <span style={{ color: gTheme.hex }}>
+                              {ch.avgGradePct >= 0 ? '+' : ''}
+                              {ch.avgGradePct}%
+                            </span>
+                          </div>
+                        </div>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
             )}
-          </div>
-        </div>
 
-        {/* Cadence / HR / Speed Grid */}
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-center">
-          <div>
-            <div className="text-[9px] text-slate-400 flex items-center justify-center gap-1">
-              <Gauge className="w-3 h-3 text-emerald-400" /> RPM
-            </div>
-            <div className="text-lg font-black text-emerald-300 tabular-nums">
-              {telemetry.cadenceRpm}
-            </div>
-          </div>
-          <div>
-            <div className="text-[9px] text-slate-400 flex items-center justify-center gap-1">
-              <Heart className="w-3 h-3 text-rose-400" /> BPM
-            </div>
-            <div className="text-lg font-black text-rose-300 tabular-nums flex items-center justify-center gap-1">
-              {telemetry.heartRateBpm > 0 ? telemetry.heartRateBpm : '—'}
-              {telemetry.heartRateBpm > 0 && (
-                <span
-                  className="text-[8px] px-1 rounded text-slate-950 font-black"
-                  style={{ backgroundColor: hrZone.color }}
-                >
-                  {hrZone.shortName}
-                </span>
+            {/* Unified Collapsible Bottom Control Dock */}
+            <div className="pointer-events-auto min-w-0">
+              {!dockExpanded ? (
+                <div className="flex justify-center">
+                  <button
+                    onClick={() => setDockExpanded(true)}
+                    className="px-3 py-1 rounded-lg bg-[#101215]/90 border border-white/10 text-[11px] font-mono text-[#c7cbd1] hover:text-[#f4f4f2] inline-flex items-center gap-1.5 cursor-pointer"
+                    title="Tampilkan Panel Kontrol"
+                  >
+                    <ChevronUp className="w-3.5 h-3.5 text-[#f05423]" />
+                    Kontrol &amp; Profil
+                  </button>
+                </div>
+              ) : (
+                <div className="rounded-lg bg-[#101215]/92 border border-white/10 shadow-2xl overflow-hidden">
+                  {/* Responsive Scroll-Safe Control Bar */}
+                  <div className="px-2.5 py-1.5 border-b border-white/[0.07] flex items-center justify-between gap-2 text-[11px] overflow-x-auto">
+                    {/* Camera Angles */}
+                    <div className="flex items-center gap-1 shrink-0">
+                      <span className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#6c727c] mr-1 hidden @[640px]:inline">
+                        Cam
+                      </span>
+                      {CAMERA_OPTIONS.map((cam) => (
+                        <button
+                          key={cam.id}
+                          onClick={() => onChangeCamera(cam.id)}
+                          className={`px-2 py-1 rounded font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                            cameraMode === cam.id
+                              ? 'bg-[#f05423] text-[#f4f4f2]'
+                              : 'text-[#8c919a] hover:text-[#f4f4f2] hover:bg-white/[0.05]'
+                          }`}
+                          title={`Kamera ${cam.label} (${cam.keyHint})`}
+                        >
+                          {cam.label}
+                        </button>
+                      ))}
+                    </div>
+
+                    {/* Environment + Quality + Route Actions + Dock Toggle */}
+                    <div className="flex items-center gap-1.5 shrink-0">
+                      <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06]">
+                        {(
+                          [
+                            { id: 'morning', icon: Sun, label: 'Pagi' },
+                            { id: 'sunset', icon: Sunrise, label: 'Senja' },
+                            { id: 'night', icon: Moon, label: 'Malam' },
+                          ] as Array<{ id: WorldTimeOfDay; icon: typeof Sun; label: string }>
+                        ).map((t) => {
+                          const Icon = t.icon;
+                          return (
+                            <button
+                              key={t.id}
+                              onClick={() => onChangeTimeOfDay(t.id)}
+                              className={`px-1.5 @[640px]:px-2 py-0.5 rounded-sm inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer transition-colors ${
+                                timeOfDay === t.id
+                                  ? 'bg-[#2a2f38] text-[#f4f4f2]'
+                                  : 'text-[#8c919a] hover:text-[#f4f4f2]'
+                              }`}
+                              title={t.label}
+                            >
+                              <Icon className="w-3 h-3" />
+                              <span className="hidden @[640px]:inline">{t.label}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06] font-mono text-[10px]">
+                        {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
+                          <button
+                            key={q}
+                            onClick={() => onChangeQuality(q)}
+                            className={`px-1.5 py-0.5 rounded-sm uppercase cursor-pointer transition-colors ${
+                              quality === q
+                                ? 'bg-[#2a2f38] text-[#f4f4f2]'
+                                : 'text-[#6c727c] hover:text-[#c7cbd1]'
+                            }`}
+                          >
+                            {q === 'medium' ? 'Med' : q}
+                          </button>
+                        ))}
+                      </div>
+
+                      <div className="flex items-center gap-1 border-l border-white/[0.08] pl-1.5">
+                        <button
+                          onClick={onOpenMap}
+                          className="px-2 py-1 rounded bg-[#181b20] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] hover:text-[#f4f4f2] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                        >
+                          <Globe className="w-3 h-3 text-[#f05423]" />
+                          <span className="hidden @[500px]:inline">Map</span>
+                        </button>
+                        <button
+                          onClick={onUTurn}
+                          className="px-2 py-1 rounded bg-[#181b20] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] hover:text-[#f4f4f2] inline-flex items-center gap-1 whitespace-nowrap shrink-0 cursor-pointer"
+                          title="Putar balik 180°"
+                        >
+                          <RotateCcw className="w-3 h-3" />
+                          <span className="hidden @[560px]:inline">U-Turn</span>
+                        </button>
+                        <button
+                          onClick={toggleFullscreen}
+                          className="p-1.5 rounded bg-[#181b20] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] hover:text-[#f4f4f2] cursor-pointer"
+                          title={isFullscreen ? 'Keluar Full Screen (F)' : 'Layar Penuh 3D (F)'}
+                        >
+                          {isFullscreen ? <Minimize className="w-3.5 h-3.5 text-[#f05423]" /> : <Maximize className="w-3.5 h-3.5" />}
+                        </button>
+                        <button
+                          onClick={() => setDockExpanded(false)}
+                          className="p-1.5 rounded bg-[#181b20] hover:bg-[#23272f] border border-white/[0.08] text-[#8c919a] hover:text-[#f4f4f2] cursor-pointer"
+                          title="Ciutkan Dock"
+                        >
+                          <ChevronDown className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  </div>
+
+                  {/* Integrated Compact Elevation / Workout Strip */}
+                  <div className="p-1.5 bg-[#0c0d0f]/80 hidden @[460px]:block">
+                    {rideMode === 'erg' && activeWorkout ? (
+                      <WorkoutChart
+                        blocks={activeWorkout.blocks}
+                        ftp={profile.ftp}
+                        elapsedSec={workoutElapsedSec}
+                        recordedPoints={recordedPoints}
+                        intensityBiasPct={intensityBiasPct}
+                        height={60}
+                      />
+                    ) : (
+                      <ElevationChart route={activeRoute} currentDistanceM={telemetry.distanceM} height={60} />
+                    )}
+                  </div>
+                </div>
               )}
             </div>
           </div>
-          <div>
-            <div className="text-[9px] text-slate-400">KM/H</div>
-            <div className="text-lg font-black text-white tabular-nums">
-              {telemetry.speedKmh.toFixed(1)}
-            </div>
-          </div>
-        </div>
-
-        {/* Distance / Elevation / Time Row */}
-        <div className="grid grid-cols-3 gap-2 pt-2 border-t border-white/10 text-[11px] tabular-nums">
-          <div>
-            <span className="text-[9px] text-slate-500 block">DIST</span>
-            <strong className="text-cyan-300">{(telemetry.distanceM / 1000).toFixed(2)} km</strong>
-          </div>
-          <div>
-            <span className="text-[9px] text-slate-500 block">ELEV</span>
-            <strong className="text-emerald-300">
-              {Math.round(routeState.elevationM)}m
-            </strong>
-          </div>
-          <div>
-            <span className="text-[9px] text-slate-500 block">TIME</span>
-            <strong className="text-white">{formatDuration(telemetry.elapsedSec)}</strong>
-          </div>
-        </div>
-      </div>
-
-      {/* TOP-CENTER DYNAMIC 6-LEVEL GRADIENT INDICATOR & WORKOUT CUE */}
-      <div className="absolute top-3 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2 pointer-events-none">
-        <div
-          className={`px-4 py-2 rounded-2xl bg-slate-950/80 backdrop-blur-md border-2 shadow-xl flex items-center gap-3 transition-colors ${
-            gradeTheme.pulse ? 'animate-pulse' : ''
-          }`}
-          style={{ borderColor: gradeTheme.hex }}
-        >
-          <div
-            className="w-9 h-9 rounded-xl flex items-center justify-center shrink-0"
-            style={{ backgroundColor: `${gradeTheme.hex}26`, color: gradeTheme.hex }}
-          >
-            <TrendingUp
-              className="w-5 h-5 transition-transform duration-300"
-              style={{ transform: `rotate(${slopeAngleDeg}deg)` }}
-            />
-          </div>
-          <div>
-            <div className="flex items-baseline gap-2">
-              <span
-                className="text-2xl font-black tabular-nums leading-none"
-                style={{ color: gradeTheme.hex }}
-              >
-                {liveGrade >= 0 ? '+' : ''}
-                {liveGrade.toFixed(1)}%
-              </span>
-              <span
-                className="text-[10px] font-bold uppercase px-1.5 py-0.5 rounded text-slate-950"
-                style={{ backgroundColor: gradeTheme.hex }}
-              >
-                {gradeTheme.label}
-              </span>
-            </div>
-            <div className="text-[10px] text-slate-300 mt-0.5 flex items-center gap-2 tabular-nums">
-              <span>
-                150m depan:{' '}
-                <strong style={{ color: upcomingTheme.hex }}>
-                  {routeState.upcomingGradePct >= 0 ? '+' : ''}
-                  {routeState.upcomingGradePct.toFixed(1)}%
-                </strong>
-              </span>
-              <span>•</span>
-              <span>Gain +{Math.round(telemetry.elevationGainM)}m</span>
-            </div>
-          </div>
-        </div>
-
-        {/* Active ERG Workout HUD Pill */}
-        {rideMode === 'erg' && workoutSnap && workoutSnap.currentSegment && (
-          <div className="px-3.5 py-1.5 rounded-xl bg-slate-950/80 backdrop-blur border border-cyan-500/35 text-xs flex items-center gap-3 pointer-events-auto shadow-lg">
-            <span className="font-bold text-cyan-300">{workoutSnap.currentSegment.label}</span>
-            <span className="font-mono font-black text-white tabular-nums">
-              {formatDuration(workoutSnap.segmentRemainingSec)}
-            </span>
-            <div className="flex items-center gap-1 border-l border-slate-700 pl-2">
-              <button
-                onClick={() => onAdjustBias(-5)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
-                title="-5% Intensitas"
-              >
-                <Minus className="w-3 h-3" />
-              </button>
-              <span className="text-[11px] font-bold text-amber-300 tabular-nums">
-                {intensityBiasPct}%
-              </span>
-              <button
-                onClick={() => onAdjustBias(5)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
-                title="+5% Intensitas"
-              >
-                <Plus className="w-3 h-3" />
-              </button>
-              <button
-                onClick={() => onSkipBlock(-1)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
-              >
-                <SkipBack className="w-3 h-3" />
-              </button>
-              <button
-                onClick={() => onSkipBlock(1)}
-                className="p-1 rounded hover:bg-slate-800 text-slate-300 cursor-pointer"
-              >
-                <SkipForward className="w-3 h-3" />
-              </button>
-            </div>
-          </div>
         )}
-
-        {rideMode === 'erg' && workoutSnap?.currentSegment?.cueText && (
-          <div className="px-3 py-1 rounded-lg bg-slate-950/75 text-[11px] text-amber-200 flex items-center gap-1.5">
-            <Flame className="w-3.5 h-3.5 text-amber-400" />
-            {workoutSnap.currentSegment.cueText}
-          </div>
-        )}
-      </div>
-
-      {/* TOP-RIGHT PIP MINI-MAP + FREE RIDE OPEN MAP & U-TURN */}
-      <div className="hidden md:flex flex-col gap-2 absolute top-3 right-3 z-20 w-64">
-        <RouteMapView
-          route={activeRoute}
-          currentDistanceM={telemetry.distanceM}
-          height={165}
-          variant="pip"
-          isOnline={isOnline}
-          onExpandClick={onOpenMap}
-        />
-
-        <div className="flex items-center gap-1.5">
-          <button
-            onClick={onOpenMap}
-            className="flex-1 px-2.5 py-1.5 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-cyan-500/35 text-[11px] font-semibold text-cyan-300 inline-flex items-center justify-center gap-1.5 backdrop-blur cursor-pointer"
-          >
-            <Globe className="w-3.5 h-3.5" /> Open Map
-          </button>
-          <button
-            onClick={onUTurn}
-            className="px-2.5 py-1.5 rounded-xl bg-slate-950/85 hover:bg-slate-900 border border-amber-500/35 text-[11px] font-semibold text-amber-300 inline-flex items-center gap-1 backdrop-blur cursor-pointer"
-            title="Putar balik 180° di tempat"
-          >
-            <RotateCcw className="w-3.5 h-3.5" /> U-Turn
-          </button>
-        </div>
-      </div>
-
-      {/* FREE RIDE TURN-BY-TURN JUNCTION CHOICES OVERLAY */}
-      {showJunctions && (
-        <div className="absolute bottom-28 left-1/2 -translate-x-1/2 z-20 flex flex-col items-center gap-2">
-          <div className="px-3 py-1 rounded-full bg-slate-950/90 border border-cyan-500/40 text-[11px] font-semibold text-cyan-200 shadow-lg">
-            Persimpangan Jalan {remainingToJunctionM !== null ? `(${remainingToJunctionM}m lagi)` : ''} — Pilih Arah (← / ↑ / →)
-          </div>
-          <div className="flex flex-wrap items-center justify-center gap-2">
-            {junctionChoices.map((ch) => {
-              const gTheme = getGradientTheme(ch.avgGradePct);
-              const DirIcon =
-                ch.turnDirection === 'left'
-                  ? ArrowLeft
-                  : ch.turnDirection === 'right'
-                    ? ArrowRight
-                    : ArrowUp;
-              return (
-                <button
-                  key={ch.edgeId}
-                  onClick={() => onChooseJunction(ch.toNodeId)}
-                  className="px-3.5 py-2 rounded-xl bg-slate-950/90 hover:bg-cyan-500/20 border border-cyan-500/40 text-left backdrop-blur-md shadow-xl transition-transform hover:scale-105 cursor-pointer flex items-center gap-2.5"
-                >
-                  <div className="w-7 h-7 rounded-lg bg-cyan-500 text-slate-950 flex items-center justify-center shrink-0">
-                    <DirIcon className="w-4 h-4 stroke-[2.5]" />
-                  </div>
-                  <div>
-                    <div className="text-xs font-bold text-white leading-tight">{ch.toNodeName}</div>
-                    <div className="text-[10px] text-slate-300 flex items-center gap-2">
-                      <span>{(ch.distanceM / 1000).toFixed(1)} km</span>
-                      <span className="font-bold" style={{ color: gTheme.hex }}>
-                        avg {ch.avgGradePct >= 0 ? '+' : ''}
-                        {ch.avgGradePct}%
-                      </span>
-                    </div>
-                  </div>
-                </button>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* BOTTOM GLASS CONTROLS + MINI ELEVATION / WORKOUT STRIP */}
-      <div className="absolute bottom-3 left-3 right-3 z-20 flex flex-col gap-2">
-        <div className="flex flex-wrap items-center justify-between gap-2">
-          {/* 4 Camera Angles */}
-          <div className="inline-flex items-center gap-1 rounded-xl bg-slate-950/80 backdrop-blur border border-white/10 p-1 text-[11px]">
-            <Camera className="w-3.5 h-3.5 text-cyan-400 mx-1.5" />
-            {CAMERA_OPTIONS.map((cam) => (
-              <button
-                key={cam.id}
-                onClick={() => onChangeCamera(cam.id)}
-                className={`px-2 py-1 rounded-lg font-semibold cursor-pointer ${
-                  cameraMode === cam.id ? 'bg-cyan-500 text-slate-950' : 'text-slate-300 hover:text-white'
-                }`}
-                title={`Kamera ${cam.label} (Tombol ${cam.keyHint})`}
-              >
-                {cam.label}
-              </button>
-            ))}
-          </div>
-
-          {/* Time-of-Day + Graphics Quality + Fullscreen */}
-          <div className="flex flex-wrap items-center gap-1.5">
-            <div className="inline-flex rounded-xl bg-slate-950/80 backdrop-blur border border-white/10 p-1 text-[11px]">
-              {(
-                [
-                  { id: 'morning', icon: Sun, label: 'Pagi' },
-                  { id: 'sunset', icon: Sunrise, label: 'Senja' },
-                  { id: 'night', icon: Moon, label: 'Malam' },
-                ] as Array<{ id: WorldTimeOfDay; icon: typeof Sun; label: string }>
-              ).map((t) => {
-                const Icon = t.icon;
-                return (
-                  <button
-                    key={t.id}
-                    onClick={() => onChangeTimeOfDay(t.id)}
-                    className={`px-2 py-1 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                      timeOfDay === t.id ? 'bg-amber-400 text-slate-950' : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    <Icon className="w-3 h-3" /> {t.label}
-                  </button>
-                );
-              })}
-            </div>
-
-            <div className="inline-flex rounded-xl bg-slate-950/80 backdrop-blur border border-white/10 p-1 text-[10px]">
-              {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (
-                <button
-                  key={q}
-                  onClick={() => onChangeQuality(q)}
-                  className={`px-2 py-1 rounded-lg font-bold uppercase cursor-pointer ${
-                    quality === q ? 'bg-slate-700 text-cyan-300' : 'text-slate-400 hover:text-white'
-                  }`}
-                >
-                  {q}
-                </button>
-              ))}
-            </div>
-
-            <button
-              onClick={() => void toggleFullscreen()}
-              className="p-2 rounded-xl bg-slate-950/80 hover:bg-slate-900 backdrop-blur border border-white/10 text-slate-200 cursor-pointer"
-              title="Layar Penuh"
-            >
-              {isFullscreen ? <Minimize className="w-4 h-4" /> : <Maximize className="w-4 h-4" />}
-            </button>
-          </div>
-        </div>
-
-        {/* Bottom Compact Profile Strip */}
-        <div className="rounded-xl bg-slate-950/75 backdrop-blur-md border border-white/10 p-1.5">
-          {rideMode === 'erg' && activeWorkout ? (
-            <WorkoutChart
-              blocks={activeWorkout.blocks}
-              ftp={profile.ftp}
-              elapsedSec={workoutElapsedSec}
-              recordedPoints={recordedPoints}
-              intensityBiasPct={intensityBiasPct}
-              height={72}
-            />
-          ) : (
-            <ElevationChart route={activeRoute} currentDistanceM={telemetry.distanceM} height={72} />
-          )}
-        </div>
       </div>
     </div>
   );

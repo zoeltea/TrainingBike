@@ -2,7 +2,6 @@ import { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
-  BookOpen,
   Copy,
   Download,
   Edit3,
@@ -10,7 +9,6 @@ import {
   Plus,
   Save,
   Search,
-  Sparkles,
   Trash2,
   Upload,
   X,
@@ -30,9 +28,9 @@ import { parseZwoToWorkout, workoutToZwo } from '../core/workout/zwo';
 import { WorkoutChart } from '../components/WorkoutChart';
 
 const SOURCE_OPTIONS: Array<{ id: WorkoutSource | 'all'; label: string }> = [
-  { id: 'all', label: 'Semua Sumber' },
+  { id: 'all', label: 'Semua' },
   { id: 'book_emily_furia', label: 'Buku Emily Furia' },
-  { id: 'popular_classic', label: 'Populer / Klasik' },
+  { id: 'popular_classic', label: 'Populer' },
   { id: 'core', label: 'Core' },
   { id: 'custom', label: 'Custom Saya' },
 ];
@@ -79,7 +77,7 @@ function createEmptyBlock(type: WorkoutBlockType): WorkoutBlock {
     case 'freeride':
       return { id, type, label: 'Free Ride', durationSec: 300, unit: 'ftpPct', powerStart: 0.7 };
     default:
-      return { id, type: 'steady', label: 'Steady State', durationSec: 600, unit: 'ftpPct', powerStart: 0.80, cadenceTarget: 88 };
+      return { id, type: 'steady', label: 'Steady State', durationSec: 600, unit: 'ftpPct', powerStart: 0.8, cadenceTarget: 88 };
   }
 }
 
@@ -180,7 +178,6 @@ export function WorkoutsPage() {
     }
   };
 
-  // Builder helpers
   const updateBlock = (blockId: string, patch: Partial<WorkoutBlock>) => {
     if (!editing) return;
     setEditing({
@@ -238,103 +235,103 @@ export function WorkoutsPage() {
 
     return (
       <div className="space-y-5">
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+        <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.08] pb-4">
           <div>
-            <h1 className="text-2xl font-bold text-white">Custom Workout Builder</h1>
-            <p className="text-xs text-slate-400">
-              Susun blok latihan mandiri dengan durasi, target % FTP / Watt, interval, dan instruksi sendiri.
+            <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#f05423]">ERG Authoring</div>
+            <h1 className="font-display text-3xl font-bold uppercase tracking-tight text-[#f4f4f2]">
+              Custom Workout Builder
+            </h1>
+            <p className="text-xs text-[#8c919a] mt-0.5">
+              Susun blok latihan mandiri dengan durasi, target % FTP / Watt, interval, dan instruksi.
             </p>
           </div>
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               onClick={() => setEditing(null)}
-              className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 text-slate-200 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#c7cbd1] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <X className="w-4 h-4" /> Batal
+              <X className="w-3.5 h-3.5" /> Batal
             </button>
             <button
               onClick={() => void handleSaveEditor(false)}
-              className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3.5 py-2 rounded-lg bg-[#1f2329] hover:bg-[#2a2f38] border border-white/12 text-[#f4f4f2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Save className="w-4 h-4" /> Simpan
+              <Save className="w-3.5 h-3.5" /> Simpan
             </button>
             <button
               onClick={() => void handleSaveEditor(true)}
-              className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] text-xs font-semibold inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <Play className="w-4 h-4" /> Simpan & Mulai
+              <Play className="w-3.5 h-3.5 fill-current" /> Simpan &amp; Mulai
             </button>
           </div>
         </div>
 
-        {/* Metadata & Live Preview */}
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
-          <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 space-y-3">
+          <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] space-y-3">
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Nama Latihan</label>
+              <label className="block text-xs text-[#8c919a] mb-1">Nama Latihan</label>
               <input
                 type="text"
                 value={editing.name}
                 onChange={(e) => setEditing({ ...editing, name: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white focus:outline-none focus:border-cyan-500"
+                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-sm text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
               />
             </div>
             <div>
-              <label className="block text-xs text-slate-400 mb-1">Deskripsi</label>
+              <label className="block text-xs text-[#8c919a] mb-1">Deskripsi</label>
               <textarea
                 rows={2}
                 value={editing.description}
                 onChange={(e) => setEditing({ ...editing, description: e.target.value })}
-                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-slate-200 focus:outline-none focus:border-cyan-500"
+                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-xs text-[#c7cbd1] focus:outline-none focus:border-[#f05423]"
               />
             </div>
-            <div className="grid grid-cols-3 gap-2 pt-2 border-t border-slate-800 text-center">
-              <div className="p-2 rounded-xl bg-slate-900/90">
-                <div className="text-[10px] text-slate-400">DURASI</div>
-                <div className="text-sm font-bold text-white tabular-nums">
+            <div className="grid grid-cols-3 gap-2 pt-3 border-t border-white/[0.07]">
+              <div>
+                <div className="text-[10px] font-mono uppercase text-[#6c727c]">Durasi</div>
+                <div className="font-display text-xl font-bold text-[#f4f4f2] tabular-nums">
                   {formatDuration(est.totalDurationSec)}
                 </div>
               </div>
-              <div className="p-2 rounded-xl bg-slate-900/90">
-                <div className="text-[10px] text-slate-400">EST. TSS</div>
-                <div className="text-sm font-bold text-amber-300 tabular-nums">{est.estimatedTSS}</div>
+              <div>
+                <div className="text-[10px] font-mono uppercase text-[#6c727c]">Est. TSS</div>
+                <div className="font-display text-xl font-bold text-amber-400 tabular-nums">
+                  {est.estimatedTSS}
+                </div>
               </div>
-              <div className="p-2 rounded-xl bg-slate-900/90">
-                <div className="text-[10px] text-slate-400">EST. IF</div>
-                <div className="text-sm font-bold text-cyan-300 tabular-nums">{est.estimatedIF}</div>
+              <div>
+                <div className="text-[10px] font-mono uppercase text-[#6c727c]">Est. IF</div>
+                <div className="font-display text-xl font-bold text-[#f05423] tabular-nums">
+                  {est.estimatedIF}
+                </div>
               </div>
             </div>
           </div>
 
-          <div className="lg:col-span-2 p-4 rounded-2xl bg-[#0e1628] border border-slate-800 flex flex-col justify-between gap-3">
-            <div className="flex items-center justify-between">
-              <span className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Live Workout Preview (FTP {profile.ftp} W)
-              </span>
-              <span className="text-xs text-slate-400">
-                Avg {est.avgFtpPct}% FTP • NP ~{est.estimatedNP} W
-              </span>
+          <div className="lg:col-span-2 p-4 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col justify-between gap-3">
+            <div className="flex items-center justify-between text-[11px] font-mono text-[#8c919a]">
+              <span>LIVE PREVIEW · FTP {profile.ftp}W</span>
+              <span>Avg {est.avgFtpPct}% FTP · NP ~{est.estimatedNP}W</span>
             </div>
-            <WorkoutChart blocks={editing.blocks} ftp={profile.ftp} height={180} />
-            <div className="flex flex-wrap gap-2">
+            <WorkoutChart blocks={editing.blocks} ftp={profile.ftp} height={175} />
+            <div className="flex flex-wrap gap-1.5">
               {(['warmup', 'steady', 'intervals', 'freeride', 'cooldown'] as WorkoutBlockType[]).map((t) => (
                 <button
                   key={t}
-                  onClick={() =>
-                    setEditing({ ...editing, blocks: [...editing.blocks, createEmptyBlock(t)] })
-                  }
-                  className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 border border-slate-700 text-xs font-medium text-slate-200 inline-flex items-center gap-1.5 cursor-pointer"
+                  onClick={() => setEditing({ ...editing, blocks: [...editing.blocks, createEmptyBlock(t)] })}
+                  className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-xs font-medium text-[#f4f4f2] inline-flex items-center gap-1.5 cursor-pointer"
                 >
-                  <Plus className="w-3.5 h-3.5 text-cyan-400" />
+                  <Plus className="w-3.5 h-3.5 text-[#f05423]" />
                   {t === 'warmup'
-                    ? 'Warmup Ramp'
+                    ? 'Warmup'
                     : t === 'steady'
-                      ? 'Steady Block'
+                      ? 'Steady'
                       : t === 'intervals'
-                        ? 'Intervals (On/Off)'
+                        ? 'Intervals'
                         : t === 'freeride'
                           ? 'Free Ride'
-                          : 'Cooldown Ramp'}
+                          : 'Cooldown'}
                 </button>
               ))}
             </div>
@@ -375,86 +372,55 @@ export function WorkoutsPage() {
             return (
               <div
                 key={block.id}
-                className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 space-y-3"
+                className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] space-y-3"
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
-                  <div className="flex items-center gap-2.5">
-                    <span className="w-6 h-6 rounded-lg bg-slate-800 text-xs font-bold text-cyan-300 flex items-center justify-center">
-                      {index + 1}
+                  <div className="flex flex-wrap items-center gap-2 flex-1 min-w-0">
+                    <span className="font-mono text-xs text-[#f05423] w-5 shrink-0">
+                      {String(index + 1).padStart(2, '0')}
                     </span>
-                    <span className="px-2 py-0.5 text-[11px] font-semibold uppercase rounded bg-cyan-500/15 text-cyan-300">
-                      {block.type}
-                    </span>
+                    <span className="text-[11px] font-mono uppercase text-[#8c919a] shrink-0">{block.type}</span>
                     <input
                       type="text"
                       value={block.label ?? ''}
                       onChange={(e) => updateBlock(block.id, { label: e.target.value })}
                       placeholder="Label blok"
-                      className="px-2.5 py-1 rounded-lg bg-slate-900 border border-slate-700 text-sm text-white w-44 focus:outline-none focus:border-cyan-500"
+                      className="px-2.5 py-1 rounded-lg bg-[#1a1d22] border border-white/10 text-xs text-[#f4f4f2] w-full sm:w-44 focus:outline-none focus:border-[#f05423]"
                     />
                   </div>
 
                   <div className="flex items-center gap-1.5">
                     {!isFreeRide && (
-                      <div className="inline-flex rounded-lg bg-slate-900 border border-slate-700 p-0.5 text-[11px] mr-2">
+                      <div className="inline-flex rounded-lg bg-[#0c0d0f] border border-white/10 p-0.5 text-[11px] font-mono mr-2">
                         <button
                           onClick={() => switchUnit('ftpPct')}
-                          className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                            block.unit === 'ftpPct' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-400'
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            block.unit === 'ftpPct' ? 'bg-[#f05423] text-[#f4f4f2]' : 'text-[#8c919a]'
                           }`}
                         >
                           % FTP
                         </button>
                         <button
                           onClick={() => switchUnit('watts')}
-                          className={`px-2 py-0.5 rounded-md cursor-pointer ${
-                            block.unit === 'watts' ? 'bg-cyan-500 text-slate-950 font-semibold' : 'text-slate-400'
+                          className={`px-2 py-0.5 rounded cursor-pointer ${
+                            block.unit === 'watts' ? 'bg-[#f05423] text-[#f4f4f2]' : 'text-[#8c919a]'
                           }`}
                         >
                           Watt
                         </button>
                       </div>
                     )}
-                    <button
-                      onClick={() => moveBlock(index, -1)}
-                      disabled={index === 0}
-                      className="p-1.5 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-30 cursor-pointer"
-                      title="Geser ke atas"
-                    >
-                      <ArrowUp className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => moveBlock(index, 1)}
-                      disabled={index === editing.blocks.length - 1}
-                      className="p-1.5 rounded-lg bg-slate-800 text-slate-300 disabled:opacity-30 cursor-pointer"
-                      title="Geser ke bawah"
-                    >
-                      <ArrowDown className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => duplicateBlock(index)}
-                      className="p-1.5 rounded-lg bg-slate-800 text-slate-300 hover:text-cyan-300 cursor-pointer"
-                      title="Duplikasi blok"
-                    >
-                      <Copy className="w-3.5 h-3.5" />
-                    </button>
-                    <button
-                      onClick={() => removeBlock(block.id)}
-                      disabled={editing.blocks.length <= 1}
-                      className="p-1.5 rounded-lg bg-slate-800 text-rose-400 disabled:opacity-30 cursor-pointer"
-                      title="Hapus blok"
-                    >
-                      <Trash2 className="w-3.5 h-3.5" />
-                    </button>
+                    <button onClick={() => moveBlock(index, -1)} disabled={index === 0} className="p-1.5 rounded bg-[#1a1d22] text-[#c7cbd1] disabled:opacity-30 cursor-pointer"><ArrowUp className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => moveBlock(index, 1)} disabled={index === editing.blocks.length - 1} className="p-1.5 rounded bg-[#1a1d22] text-[#c7cbd1] disabled:opacity-30 cursor-pointer"><ArrowDown className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => duplicateBlock(index)} className="p-1.5 rounded bg-[#1a1d22] text-[#c7cbd1] hover:text-[#f4f4f2] cursor-pointer"><Copy className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => removeBlock(block.id)} disabled={editing.blocks.length <= 1} className="p-1.5 rounded bg-[#1a1d22] text-rose-400 disabled:opacity-30 cursor-pointer"><Trash2 className="w-3.5 h-3.5" /></button>
                   </div>
                 </div>
 
-                {/* Controls Grid */}
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
-                  {/* Duration Min + Sec */}
                   <div>
-                    <label className="block text-slate-400 mb-1">
-                      {isIntervals ? 'Durasi Work (m:s)' : 'Durasi (m:s)'}
+                    <label className="block text-[#8c919a] mb-1">
+                      {isIntervals ? 'Work (m:s)' : 'Durasi (m:s)'}
                     </label>
                     <div className="flex items-center gap-1">
                       <input
@@ -463,13 +429,11 @@ export function WorkoutsPage() {
                         max={240}
                         value={mins}
                         onChange={(e) =>
-                          updateBlock(block.id, {
-                            durationSec: Math.max(5, Number(e.target.value) * 60 + secs),
-                          })
+                          updateBlock(block.id, { durationSec: Math.max(5, Number(e.target.value) * 60 + secs) })
                         }
-                        className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                        className="w-16 px-2 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                       />
-                      <span className="text-slate-500">:</span>
+                      <span className="text-[#6c727c]">:</span>
                       <input
                         type="number"
                         min={0}
@@ -480,67 +444,58 @@ export function WorkoutsPage() {
                             durationSec: Math.max(5, mins * 60 + Math.min(59, Math.max(0, Number(e.target.value)))),
                           })
                         }
-                        className="w-14 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                        className="w-14 px-2 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                       />
                     </div>
                   </div>
 
-                  {/* Primary / Start Power */}
                   {!isFreeRide && (
                     <div>
-                      <label className="block text-slate-400 mb-1">
-                        {isRamp ? 'Power Awal' : isIntervals ? 'Power Work' : 'Target Power'} ({block.unit === 'ftpPct' ? '% FTP' : 'W'})
+                      <label className="block text-[#8c919a] mb-1">
+                        {isRamp ? 'Awal' : isIntervals ? 'Work' : 'Target'} ({block.unit === 'ftpPct' ? '% FTP' : 'W'})
                       </label>
                       <input
                         type="number"
                         min={block.unit === 'ftpPct' ? 25 : 40}
                         max={block.unit === 'ftpPct' ? 250 : 1200}
                         value={displayPowerVal(block.powerStart)}
-                        onChange={(e) =>
-                          updateBlock(block.id, { powerStart: parsePowerInput(Number(e.target.value)) })
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                        onChange={(e) => updateBlock(block.id, { powerStart: parsePowerInput(Number(e.target.value)) })}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                       />
                     </div>
                   )}
 
-                  {/* End Power for Warmup/Cooldown */}
                   {isRamp && (
                     <div>
-                      <label className="block text-slate-400 mb-1">
-                        Power Akhir ({block.unit === 'ftpPct' ? '% FTP' : 'W'})
+                      <label className="block text-[#8c919a] mb-1">
+                        Akhir ({block.unit === 'ftpPct' ? '% FTP' : 'W'})
                       </label>
                       <input
                         type="number"
                         min={block.unit === 'ftpPct' ? 25 : 40}
                         max={block.unit === 'ftpPct' ? 250 : 1200}
                         value={displayPowerVal(block.powerEnd ?? block.powerStart)}
-                        onChange={(e) =>
-                          updateBlock(block.id, { powerEnd: parsePowerInput(Number(e.target.value)) })
-                        }
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                        onChange={(e) => updateBlock(block.id, { powerEnd: parsePowerInput(Number(e.target.value)) })}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                       />
                     </div>
                   )}
 
-                  {/* Interval-specific controls */}
                   {isIntervals && (
                     <>
                       <div>
-                        <label className="block text-slate-400 mb-1">Pengulangan (x)</label>
+                        <label className="block text-[#8c919a] mb-1">Repeat (x)</label>
                         <input
                           type="number"
                           min={1}
                           max={30}
                           value={block.repeat ?? 3}
-                          onChange={(e) =>
-                            updateBlock(block.id, { repeat: Math.max(1, Number(e.target.value)) })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                          onChange={(e) => updateBlock(block.id, { repeat: Math.max(1, Number(e.target.value)) })}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                         />
                       </div>
                       <div>
-                        <label className="block text-slate-400 mb-1">Durasi Rest (m:s)</label>
+                        <label className="block text-[#8c919a] mb-1">Rest (m:s)</label>
                         <div className="flex items-center gap-1">
                           <input
                             type="number"
@@ -552,9 +507,9 @@ export function WorkoutsPage() {
                                 offDurationSec: Math.max(5, Number(e.target.value) * 60 + offSecs),
                               })
                             }
-                            className="w-16 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                            className="w-16 px-2 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                           />
-                          <span className="text-slate-500">:</span>
+                          <span className="text-[#6c727c]">:</span>
                           <input
                             type="number"
                             min={0}
@@ -562,34 +517,34 @@ export function WorkoutsPage() {
                             value={offSecs}
                             onChange={(e) =>
                               updateBlock(block.id, {
-                                offDurationSec: Math.max(5, offMins * 60 + Math.min(59, Math.max(0, Number(e.target.value)))),
+                                offDurationSec: Math.max(
+                                  5,
+                                  offMins * 60 + Math.min(59, Math.max(0, Number(e.target.value))),
+                                ),
                               })
                             }
-                            className="w-14 px-2 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                            className="w-14 px-2 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                           />
                         </div>
                       </div>
                       <div>
-                        <label className="block text-slate-400 mb-1">
-                          Power Rest ({block.unit === 'ftpPct' ? '% FTP' : 'W'})
+                        <label className="block text-[#8c919a] mb-1">
+                          Rest ({block.unit === 'ftpPct' ? '% FTP' : 'W'})
                         </label>
                         <input
                           type="number"
                           min={block.unit === 'ftpPct' ? 25 : 40}
                           max={block.unit === 'ftpPct' ? 150 : 600}
                           value={displayPowerVal(block.offPower ?? (block.unit === 'ftpPct' ? 0.5 : 100))}
-                          onChange={(e) =>
-                            updateBlock(block.id, { offPower: parsePowerInput(Number(e.target.value)) })
-                          }
-                          className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                          onChange={(e) => updateBlock(block.id, { offPower: parsePowerInput(Number(e.target.value)) })}
+                          className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                         />
                       </div>
                     </>
                   )}
 
-                  {/* Cadence Target */}
                   <div>
-                    <label className="block text-slate-400 mb-1">Target Cadence (RPM)</label>
+                    <label className="block text-[#8c919a] mb-1">Target RPM</label>
                     <input
                       type="number"
                       min={0}
@@ -601,21 +556,18 @@ export function WorkoutsPage() {
                           cadenceTarget: e.target.value ? Number(e.target.value) : undefined,
                         })
                       }
-                      className="w-full px-2.5 py-1.5 rounded-lg bg-slate-900 border border-slate-700 text-white tabular-nums"
+                      className="w-full px-2.5 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] font-mono tabular-nums"
                     />
                   </div>
                 </div>
 
-                {/* Cue text */}
-                <div>
-                  <input
-                    type="text"
-                    value={block.cueText ?? ''}
-                    onChange={(e) => updateBlock(block.id, { cueText: e.target.value || undefined })}
-                    placeholder="Instruksi / catatan layar saat blok ini aktif (opsional)..."
-                    className="w-full px-3 py-1.5 rounded-lg bg-slate-900/70 border border-slate-800 text-xs text-slate-300 focus:outline-none focus:border-cyan-500"
-                  />
-                </div>
+                <input
+                  type="text"
+                  value={block.cueText ?? ''}
+                  onChange={(e) => updateBlock(block.id, { cueText: e.target.value || undefined })}
+                  placeholder="Instruksi / catatan layar saat blok ini aktif (opsional)..."
+                  className="w-full px-3 py-1.5 rounded-lg bg-[#0c0d0f] border border-white/[0.07] text-xs text-[#c7cbd1] focus:outline-none focus:border-[#f05423]"
+                />
               </div>
             );
           })}
@@ -627,11 +579,16 @@ export function WorkoutsPage() {
   // --- WORKOUT LIBRARY VIEW ---
   return (
     <div className="space-y-6">
-      <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-3 border-b border-white/[0.08] pb-4">
         <div>
-          <h1 className="text-2xl font-bold text-white tracking-tight">Workouts & Custom Builder</h1>
-          <p className="text-sm text-slate-400 mt-0.5">
-            Pilih program latihan terstruktur untuk ERG Mode, buat latihan custom sendiri, atau import file <code className="text-cyan-300">.zwo</code> / <code className="text-cyan-300">.json</code>.
+          <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#f05423]">
+            Structured ERG Library · {workouts.length} Sessions
+          </div>
+          <h1 className="font-display text-3xl font-bold uppercase tracking-tight text-[#f4f4f2] mt-0.5">
+            Workouts &amp; Builder
+          </h1>
+          <p className="text-xs text-[#8c919a] mt-1">
+            Pilih program latihan terstruktur untuk ERG Mode, buat custom workout sendiri, atau import file .zwo / .json.
           </p>
         </div>
 
@@ -649,139 +606,123 @@ export function WorkoutsPage() {
           />
           <button
             onClick={() => fileInputRef.current?.click()}
-            className="px-3.5 py-2 rounded-xl bg-slate-800 hover:bg-slate-700 border border-slate-700 text-slate-200 text-sm font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Upload className="w-4 h-4 text-cyan-400" /> Import .ZWO / .JSON
+            <Upload className="w-3.5 h-3.5 text-[#8c919a]" /> Import .ZWO / .JSON
           </button>
           <button
             onClick={startNewWorkout}
-            className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 text-sm font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+            className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] text-xs font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
           >
-            <Plus className="w-4 h-4" /> Buat Custom Workout
+            <Plus className="w-3.5 h-3.5" /> Buat Custom Workout
           </button>
         </div>
       </div>
 
-      {/* Source Tabs + Search */}
+      {/* Filter Toolbar */}
       <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
-        <div className="flex flex-wrap gap-1.5">
-          {SOURCE_OPTIONS.map((src) => (
-            <button
-              key={src.id}
-              onClick={() => setSourceFilter(src.id)}
-              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
-                sourceFilter === src.id
-                  ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200'
-                  : 'bg-[#0e1628] border-slate-800 text-slate-400 hover:text-slate-200'
-              }`}
-            >
-              {src.id === 'book_emily_furia' && <BookOpen className="w-3.5 h-3.5 text-amber-400" />}
-              {src.id === 'popular_classic' && <Sparkles className="w-3.5 h-3.5 text-cyan-400" />}
-              {src.label}
-            </button>
-          ))}
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          <div className="flex flex-wrap rounded-lg bg-[#131518] p-0.5 border border-white/[0.08] max-w-full">
+            {SOURCE_OPTIONS.map((src) => (
+              <button
+                key={src.id}
+                onClick={() => setSourceFilter(src.id)}
+                className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 transition-colors cursor-pointer ${
+                  sourceFilter === src.id
+                    ? 'bg-[#23272f] text-[#f4f4f2]'
+                    : 'text-[#8c919a] hover:text-[#f4f4f2]'
+                }`}
+              >
+                {src.label}
+              </button>
+            ))}
+          </div>
+
+          <select
+            value={categoryFilter}
+            onChange={(e) => setCategoryFilter(e.target.value as WorkoutCategory | 'all')}
+            className="px-3 py-1.5 rounded-lg bg-[#131518] border border-white/[0.08] text-xs text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
+          >
+            {CATEGORY_OPTIONS.map((cat) => (
+              <option key={cat.id} value={cat.id}>
+                {cat.label}
+              </option>
+            ))}
+          </select>
         </div>
 
         <div className="relative md:w-64">
-          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <Search className="w-3.5 h-3.5 text-[#6c727c] absolute left-3 top-1/2 -translate-y-1/2" />
           <input
             type="text"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
             placeholder={`Cari di ${workouts.length} workout...`}
-            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500"
+            className="w-full pl-8 pr-3 py-1.5 rounded-lg bg-[#131518] border border-white/[0.08] text-xs text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
           />
         </div>
-      </div>
-
-      {/* Category Filter Pills */}
-      <div className="flex flex-wrap gap-1.5">
-        {CATEGORY_OPTIONS.map((cat) => (
-          <button
-            key={cat.id}
-            onClick={() => setCategoryFilter(cat.id)}
-            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
-              categoryFilter === cat.id
-                ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
-                : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
-            }`}
-          >
-            {cat.label}
-          </button>
-        ))}
       </div>
 
       {/* Workout Cards Grid */}
       <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
         {filtered.map((w) => {
           const est = estimateWorkoutMetrics(w, profile.ftp);
+          const sourceLabel =
+            w.source === 'book_emily_furia'
+              ? 'Big Book of Bicycling'
+              : w.source === 'popular_classic'
+                ? 'Populer'
+                : !w.isPreset
+                  ? 'Custom'
+                  : 'Core';
           return (
             <div
               key={w.id}
-              className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 hover:border-slate-700 transition-colors flex flex-col justify-between gap-4"
+              className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] hover:border-white/20 transition-colors flex flex-col justify-between gap-4"
             >
               <div className="space-y-3">
-                <div className="flex items-start justify-between gap-2">
-                  <div>
-                    <div className="flex flex-wrap items-center gap-1.5">
-                      <span className="px-2 py-0.5 text-[10px] font-semibold uppercase rounded bg-slate-800 text-cyan-300">
-                        {w.category}
-                      </span>
-                      {w.source === 'book_emily_furia' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
-                          <BookOpen className="w-2.5 h-2.5" /> Big Book of Bicycling
-                        </span>
-                      )}
-                      {w.source === 'popular_classic' && (
-                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-indigo-500/15 text-indigo-300">
-                          <Sparkles className="w-2.5 h-2.5" /> Populer
-                        </span>
-                      )}
-                      {!w.isPreset && (
-                        <span className="px-2 py-0.5 text-[10px] font-semibold uppercase rounded bg-emerald-500/15 text-emerald-300">
-                          Custom
-                        </span>
-                      )}
-                    </div>
-                    <h3 className="font-semibold text-white text-base mt-1.5">{w.name}</h3>
-                    {w.sourceDetail && (
-                      <div className="text-[10px] text-slate-500 mt-0.5">{w.sourceDetail}</div>
-                    )}
+                <div>
+                  <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#8c919a]">
+                    <span className="text-[#f05423]">{w.category}</span> · {sourceLabel}
                   </div>
+                  <h3 className="font-semibold text-[#f4f4f2] text-base mt-1">{w.name}</h3>
+                  {w.sourceDetail && (
+                    <div className="text-[11px] text-[#6c727c] mt-0.5 truncate">{w.sourceDetail}</div>
+                  )}
                 </div>
 
-                <WorkoutChart blocks={w.blocks} ftp={profile.ftp} height={96} compact />
+                <WorkoutChart blocks={w.blocks} ftp={profile.ftp} height={92} compact />
 
-                <p className="text-xs text-slate-400 line-clamp-2">{w.description}</p>
+                <p className="text-xs text-[#8c919a] line-clamp-2">{w.description}</p>
 
-                <div className="grid grid-cols-3 gap-2 text-center text-xs bg-slate-900/80 rounded-xl p-2 border border-slate-800/80">
+                <div className="flex items-center justify-between pt-2 border-t border-white/[0.07] font-mono text-xs tabular-nums">
                   <div>
-                    <div className="text-[10px] text-slate-500">DURASI</div>
-                    <div className="font-bold text-white tabular-nums">{formatDuration(est.totalDurationSec)}</div>
+                    <span className="text-[10px] text-[#6c727c] mr-1.5">DUR</span>
+                    <span className="text-[#f4f4f2]">{formatDuration(est.totalDurationSec)}</span>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">TSS</div>
-                    <div className="font-bold text-amber-300 tabular-nums">{est.estimatedTSS}</div>
+                    <span className="text-[10px] text-[#6c727c] mr-1.5">TSS</span>
+                    <span className="text-amber-400">{est.estimatedTSS}</span>
                   </div>
                   <div>
-                    <div className="text-[10px] text-slate-500">IF</div>
-                    <div className="font-bold text-cyan-300 tabular-nums">{est.estimatedIF}</div>
+                    <span className="text-[10px] text-[#6c727c] mr-1.5">IF</span>
+                    <span className="text-[#f4f4f2]">{est.estimatedIF}</span>
                   </div>
                 </div>
               </div>
 
-              <div className="flex items-center justify-between gap-2 pt-2 border-t border-slate-800/80">
+              <div className="flex items-center justify-between gap-2">
                 <button
                   onClick={() => selectWorkoutAndRide(w.id)}
-                  className="flex-1 px-3.5 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                  className="flex-1 px-3.5 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" /> Latihan (ERG)
+                  <Play className="w-3.5 h-3.5 fill-current" /> Mulai (ERG)
                 </button>
 
                 <div className="flex items-center gap-1">
                   <button
                     onClick={() => (w.isPreset ? cloneWorkout(w) : setEditing(w))}
-                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
+                    className="p-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] cursor-pointer"
                     title={w.isPreset ? 'Duplikasi & Modifikasi' : 'Edit Workout'}
                   >
                     {w.isPreset ? <Copy className="w-3.5 h-3.5" /> : <Edit3 className="w-3.5 h-3.5" />}
@@ -794,15 +735,15 @@ export function WorkoutsPage() {
                         'application/xml;charset=utf-8',
                       )
                     }
-                    className="p-2 rounded-lg bg-slate-800 hover:bg-slate-700 text-slate-300 cursor-pointer"
-                    title="Export ke .ZWO (Zwift XML)"
+                    className="p-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] cursor-pointer"
+                    title="Export ke .ZWO"
                   >
                     <Download className="w-3.5 h-3.5" />
                   </button>
                   {!w.isPreset && (
                     <button
                       onClick={() => void deleteWorkout(w.id)}
-                      className="p-2 rounded-lg bg-slate-800 hover:bg-rose-500/20 text-rose-400 cursor-pointer"
+                      className="p-2 rounded-lg bg-[#1a1d22] hover:bg-rose-500/15 border border-white/[0.08] text-rose-400 cursor-pointer"
                       title="Hapus Custom Workout"
                     >
                       <Trash2 className="w-3.5 h-3.5" />

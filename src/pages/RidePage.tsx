@@ -4,10 +4,7 @@ import {
   Box,
   Compass,
   Cpu,
-  Flame,
-  Gauge,
   Globe,
-  Heart,
   LayoutGrid,
   Minus,
   Mountain,
@@ -134,11 +131,11 @@ export function RidePage() {
 
   return (
     <div className="space-y-4">
-      {/* Top Control Bar: Mode Switcher + View Switcher + Session Controls */}
-      <div className="p-3.5 rounded-2xl bg-[#0e1628] border border-slate-800 flex flex-col xl:flex-row xl:items-center justify-between gap-3">
-        {/* Mode tabs */}
-        <div className="flex flex-wrap items-center gap-2">
-          <div className="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800">
+      {/* Architectural Top Command Bar */}
+      <div className="p-3 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col xl:flex-row xl:items-center justify-between gap-3">
+        <div className="flex flex-wrap items-center gap-2 min-w-0">
+          {/* Ride Mode Segmented Control */}
+          <div className="grid grid-cols-2 sm:inline-flex w-full sm:w-auto rounded-lg bg-[#0c0d0f] p-0.5 border border-white/[0.07]">
             {(
               [
                 { id: 'sim', label: 'SIM Route', icon: Mountain },
@@ -153,38 +150,34 @@ export function RidePage() {
                 <button
                   key={m.id}
                   onClick={() => setRideMode(m.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-semibold inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
-                    active ? 'bg-cyan-500 text-slate-950' : 'text-slate-400 hover:text-slate-200'
+                  className={`px-2.5 py-1.5 rounded-md text-xs font-medium whitespace-nowrap shrink-0 inline-flex items-center justify-center sm:justify-start gap-1.5 transition-colors cursor-pointer ${
+                    active ? 'bg-[#1f2329] text-[#f4f4f2]' : 'text-[#8c919a] hover:text-[#f4f4f2]'
                   }`}
                 >
-                  <Icon className="w-3.5 h-3.5" />
+                  <Icon className={`w-3.5 h-3.5 ${active ? 'text-[#f05423]' : ''}`} />
                   {m.label}
                 </button>
               );
             })}
           </div>
 
-          {/* 3D World vs Classic Telemetry Switcher */}
-          <div className="inline-flex rounded-xl bg-slate-950 p-1 border border-slate-800 text-xs">
+          {/* 3D World vs Classic View */}
+          <div className="inline-flex rounded-lg bg-[#0c0d0f] p-0.5 border border-white/[0.07] text-xs">
             <button
               onClick={() => setCockpitView('3d')}
-              className={`px-2.5 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                cockpitView === '3d'
-                  ? 'bg-indigo-500 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+              className={`px-2.5 py-1.5 rounded-md font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                cockpitView === '3d' ? 'bg-[#1f2329] text-[#f4f4f2]' : 'text-[#8c919a] hover:text-[#f4f4f2]'
               }`}
             >
-              <Box className="w-3.5 h-3.5" /> 3D World
+              <Box className={`w-3.5 h-3.5 ${cockpitView === '3d' ? 'text-[#f05423]' : ''}`} /> 3D World
             </button>
             <button
               onClick={() => setCockpitView('classic')}
-              className={`px-2.5 py-1.5 rounded-lg font-semibold inline-flex items-center gap-1 cursor-pointer ${
-                cockpitView === 'classic'
-                  ? 'bg-slate-700 text-white'
-                  : 'text-slate-400 hover:text-slate-200'
+              className={`px-2.5 py-1.5 rounded-md font-medium whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 transition-colors cursor-pointer ${
+                cockpitView === 'classic' ? 'bg-[#1f2329] text-[#f4f4f2]' : 'text-[#8c919a] hover:text-[#f4f4f2]'
               }`}
             >
-              <LayoutGrid className="w-3.5 h-3.5" /> Classic
+              <LayoutGrid className={`w-3.5 h-3.5 ${cockpitView === 'classic' ? 'text-[#f05423]' : ''}`} /> Classic
             </button>
           </div>
 
@@ -193,7 +186,7 @@ export function RidePage() {
             <select
               value={activeWorkout.id}
               onChange={(e) => setSelectedWorkoutId(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white max-w-[210px] focus:outline-none focus:border-cyan-500"
+              className="px-3 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-xs text-[#f4f4f2] w-full sm:w-auto sm:max-w-[220px] focus:outline-none focus:border-[#f05423]"
             >
               {workouts.map((w) => (
                 <option key={w.id} value={w.id}>
@@ -208,7 +201,7 @@ export function RidePage() {
             <select
               value={simRoute.id}
               onChange={(e) => setSelectedRouteId(e.target.value)}
-              className="px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white max-w-[230px] focus:outline-none focus:border-cyan-500"
+              className="px-3 py-1.5 rounded-lg bg-[#1a1d22] border border-white/10 text-xs text-[#f4f4f2] w-full sm:w-auto sm:max-w-[235px] focus:outline-none focus:border-[#f05423]"
             >
               {routes.map((r) => (
                 <option key={r.id} value={r.id}>
@@ -221,33 +214,33 @@ export function RidePage() {
           {rideMode === 'freeride' && (
             <button
               onClick={() => setOpenMapVisible(true)}
-              className="px-3 py-2 rounded-xl bg-cyan-500/15 hover:bg-cyan-500/25 border border-cyan-500/35 text-xs font-semibold text-cyan-300 inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-xs font-medium text-[#f4f4f2] inline-flex items-center gap-1.5 whitespace-nowrap shrink-0 cursor-pointer"
             >
-              <Globe className="w-3.5 h-3.5" /> Buka Open Map
+              <Globe className="w-3.5 h-3.5 text-[#f05423]" /> Buka Open Map
             </button>
           )}
         </div>
 
-        {/* Ride Start / Pause / Finish Buttons */}
+        {/* Session Controls */}
         <div className="flex flex-wrap items-center gap-2">
           <button
             onClick={() => void updateProfile({ audioCuesEnabled: !profile.audioCuesEnabled })}
-            className="p-2 rounded-xl bg-slate-900 border border-slate-800 text-slate-300 hover:text-cyan-300 cursor-pointer"
+            className="p-2 rounded-lg bg-[#1a1d22] border border-white/[0.08] text-[#c7cbd1] hover:text-[#f4f4f2] cursor-pointer"
             title={profile.audioCuesEnabled ? 'Audio Cue Aktif' : 'Audio Cue Nonaktif'}
           >
             {profile.audioCuesEnabled ? (
               <Volume2 className="w-4 h-4" />
             ) : (
-              <VolumeX className="w-4 h-4 text-slate-500" />
+              <VolumeX className="w-4 h-4 text-[#6c727c]" />
             )}
           </button>
 
           {rideStatus === 'idle' && (
             <button
               onClick={startRide}
-              className="px-5 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm inline-flex items-center gap-2 shadow-lg shadow-emerald-500/20 cursor-pointer"
+              className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-2 transition-colors cursor-pointer"
             >
-              <Play className="w-4 h-4 fill-current" /> Mulai Latihan
+              <Play className="w-3.5 h-3.5 fill-current" /> Mulai Latihan
             </button>
           )}
 
@@ -255,15 +248,15 @@ export function RidePage() {
             <>
               <button
                 onClick={pauseRide}
-                className="px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 text-slate-950 font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-[#1f2329] hover:bg-[#292e36] border border-white/10 text-[#f4f4f2] font-semibold text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
               >
-                <Pause className="w-4 h-4 fill-current" /> Pause
+                <Pause className="w-3.5 h-3.5 fill-current" /> Pause
               </button>
               <button
                 onClick={() => void finishAndSaveRide()}
-                className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
               >
-                <Square className="w-3.5 h-3.5 fill-current" /> Selesai &amp; Simpan
+                <Square className="w-3 h-3 fill-current" /> Selesai &amp; Simpan
               </button>
             </>
           )}
@@ -272,19 +265,19 @@ export function RidePage() {
             <>
               <button
                 onClick={resumeRide}
-                className="px-4 py-2 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-slate-950 font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
               >
-                <Play className="w-4 h-4 fill-current" /> Lanjutkan
+                <Play className="w-3.5 h-3.5 fill-current" /> Lanjutkan
               </button>
               <button
                 onClick={() => void finishAndSaveRide()}
-                className="px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-sm inline-flex items-center gap-2 cursor-pointer"
+                className="px-3.5 py-2 rounded-lg bg-[#1f2329] hover:bg-[#292e36] border border-white/10 text-[#f4f4f2] font-semibold text-xs whitespace-nowrap shrink-0 inline-flex items-center gap-2 cursor-pointer"
               >
-                <Square className="w-3.5 h-3.5 fill-current" /> Simpan
+                <Square className="w-3 h-3 fill-current" /> Simpan
               </button>
               <button
                 onClick={discardRide}
-                className="p-2 rounded-xl bg-rose-500/15 border border-rose-500/30 text-rose-300 hover:bg-rose-500/25 cursor-pointer"
+                className="p-2 rounded-lg bg-[#1a1d22] border border-rose-500/30 text-rose-400 hover:bg-rose-500/10 cursor-pointer"
                 title="Batalkan & Buang Sesi"
               >
                 <Trash2 className="w-4 h-4" />
@@ -294,25 +287,25 @@ export function RidePage() {
         </div>
       </div>
 
-      {/* Quick Sensor Prompt if nothing connected yet */}
+      {/* Sensor Connection Notice (Clean Hairline Banner) */}
       {!hasConnectedDevice && (
-        <div className="px-4 py-2.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2.5 text-amber-200">
-            <Bluetooth className="w-4 h-4 text-amber-400 shrink-0" />
+        <div className="px-4 py-2.5 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2.5 text-[#c7cbd1]">
+            <Bluetooth className="w-4 h-4 text-[#f05423] shrink-0" />
             <span>
-              Belum ada Smart Trainer atau sensor BLE yang terhubung. Hubungkan hardware Bluetooth atau aktifkan Virtual Simulator untuk uji coba 3D offline.
+              Belum ada Smart Trainer atau sensor BLE terhubung. Hubungkan Bluetooth atau aktifkan Virtual Simulator untuk uji coba 3D offline.
             </span>
           </div>
           <div className="flex items-center gap-2 shrink-0">
             <button
               onClick={() => void connectSimulator()}
-              className="px-3 py-1.5 rounded-lg bg-indigo-500 hover:bg-indigo-400 text-slate-950 font-semibold inline-flex items-center gap-1.5 cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold whitespace-nowrap shrink-0 inline-flex items-center gap-1.5 cursor-pointer"
             >
               <Cpu className="w-3.5 h-3.5" /> Aktifkan Simulator
             </button>
             <button
               onClick={() => setActiveTab('sensors')}
-              className="px-3 py-1.5 rounded-lg bg-slate-800 hover:bg-slate-700 text-white font-semibold cursor-pointer"
+              className="px-3 py-1.5 rounded-lg bg-[#1f2329] hover:bg-[#292e36] border border-white/10 text-[#f4f4f2] font-medium whitespace-nowrap shrink-0 cursor-pointer"
             >
               Pair BLE
             </button>
@@ -348,6 +341,10 @@ export function RidePage() {
           onOpenMap={() => setOpenMapVisible(true)}
           onUTurn={triggerUTurn}
           onChooseJunction={chooseFreeRideJunction}
+          onStartRide={startRide}
+          onPauseRide={pauseRide}
+          onResumeRide={resumeRide}
+          onFinishRide={() => void finishAndSaveRide()}
         />
       )}
 
@@ -355,191 +352,175 @@ export function RidePage() {
       {cockpitView === 'classic' && (
         <>
           <div className="grid grid-cols-2 lg:grid-cols-6 gap-3">
-            <div
-              className="col-span-2 p-4 rounded-2xl bg-[#0e1628] border-2 relative overflow-hidden"
-              style={{ borderColor: `${powerZone.color}66` }}
-            >
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Zap className="w-3.5 h-3.5" style={{ color: powerZone.color }} />
-                  Power
-                </span>
-                <div className="flex items-center gap-1">
-                  {(['1s', '3s', '10s'] as PowerSmoothing[]).map((sm) => (
-                    <button
-                      key={sm}
-                      onClick={() => setPowerSmoothing(sm)}
-                      className={`px-1.5 py-0.5 text-[10px] rounded font-semibold cursor-pointer ${
-                        powerSmoothing === sm
-                          ? 'bg-slate-700 text-white'
-                          : 'text-slate-500 hover:text-slate-300'
-                      }`}
-                    >
-                      {sm}
-                    </button>
-                  ))}
-                  <span
-                    className="ml-1 px-2 py-0.5 text-[10px] font-bold rounded-full text-slate-950"
-                    style={{ backgroundColor: powerZone.color }}
-                  >
-                    {powerZone.shortName}
+            {/* Primary Power Instrument */}
+            <div className="col-span-2 rounded-xl bg-[#131518] border border-white/[0.08] overflow-hidden">
+              <div className="h-[3px]" style={{ backgroundColor: powerZone.color }} />
+              <div className="p-4">
+                <div className="flex items-center justify-between">
+                  <span className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8c919a]">
+                    Power · <span style={{ color: powerZone.color }}>{powerZone.shortName}</span>
                   </span>
+                  <div className="inline-flex rounded bg-[#0c0d0f] p-0.5 border border-white/[0.06] font-mono text-[10px]">
+                    {(['1s', '3s', '10s'] as PowerSmoothing[]).map((sm) => (
+                      <button
+                        key={sm}
+                        onClick={() => setPowerSmoothing(sm)}
+                        className={`px-1.5 py-0.5 rounded-sm cursor-pointer ${
+                          powerSmoothing === sm
+                            ? 'bg-[#262a31] text-[#f4f4f2]'
+                            : 'text-[#6c727c] hover:text-[#c7cbd1]'
+                        }`}
+                      >
+                        {sm}
+                      </button>
+                    ))}
+                  </div>
                 </div>
-              </div>
 
-              <div className="mt-2 flex items-baseline justify-between gap-2">
-                <div>
-                  <span className="text-5xl font-black tracking-tight text-white tabular-nums">
-                    {displayedPower}
-                  </span>
-                  <span className="text-sm font-semibold text-slate-400 ml-1.5">W</span>
-                </div>
-                <div className="text-right">
-                  <div className="text-sm font-bold text-slate-200 tabular-nums">{wPerKg} W/kg</div>
-                  {rideMode === 'erg' && workoutSnap && !workoutSnap.isFreeRide && (
-                    <div className="text-xs font-semibold text-amber-300 tabular-nums">
-                      Target: {workoutSnap.targetPowerW} W
-                    </div>
-                  )}
-                  {rideMode === 'resistance' && (
-                    <div className="text-xs font-semibold text-cyan-300 tabular-nums">
-                      Resistance: {manualResistancePct}%
-                    </div>
-                  )}
+                <div className="mt-2.5 flex items-baseline justify-between gap-2">
+                  <div>
+                    <span className="font-display text-5xl sm:text-6xl font-bold text-[#f4f4f2] tabular-nums leading-none">
+                      {displayedPower}
+                    </span>
+                    <span className="text-xs font-mono text-[#8c919a] ml-1.5">W</span>
+                  </div>
+                  <div className="text-right font-mono">
+                    <div className="text-sm text-[#f4f4f2] tabular-nums">{wPerKg} W/kg</div>
+                    {rideMode === 'erg' && workoutSnap && !workoutSnap.isFreeRide && (
+                      <div className="text-xs text-amber-400 tabular-nums mt-0.5">
+                        TGT {workoutSnap.targetPowerW} W
+                      </div>
+                    )}
+                    {rideMode === 'resistance' && (
+                      <div className="text-xs text-[#f05423] tabular-nums mt-0.5">
+                        RES {manualResistancePct}%
+                      </div>
+                    )}
+                  </div>
                 </div>
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 flex flex-col justify-between">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                <Gauge className="w-3.5 h-3.5 text-emerald-400" />
-                Cadence
-              </div>
+            <div className="p-3.5 sm:p-4 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col justify-between min-w-0">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8c919a]">Cadence</div>
               <div className="mt-2">
-                <span className="text-4xl font-black text-emerald-300 tabular-nums">
+                <span className="font-display text-4xl sm:text-5xl font-bold text-[#f4f4f2] tabular-nums leading-none">
                   {telemetry.cadenceRpm}
                 </span>
-                <span className="text-xs text-slate-400 ml-1">RPM</span>
+                <span className="text-xs font-mono text-[#8c919a] ml-1">RPM</span>
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
+              <div className="text-[11px] font-mono text-[#6c727c] mt-1 truncate">
                 {workoutSnap?.currentSegment?.cadenceTarget
-                  ? `Target ${workoutSnap.currentSegment.cadenceTarget} RPM`
+                  ? `TGT ${workoutSnap.currentSegment.cadenceTarget} RPM`
                   : 'Live RPM'}
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 flex flex-col justify-between">
-              <div className="flex items-center justify-between">
-                <span className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center gap-1.5">
-                  <Heart className="w-3.5 h-3.5 text-rose-400" />
-                  HR
-                </span>
+            <div className="p-3.5 sm:p-4 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col justify-between min-w-0">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8c919a] flex items-center justify-between gap-1">
+                <span className="truncate">Heart Rate</span>
                 {telemetry.heartRateBpm > 0 && (
-                  <span
-                    className="px-1.5 py-0.5 text-[10px] font-bold rounded text-slate-950"
-                    style={{ backgroundColor: hrZone.color }}
-                  >
-                    {hrZone.shortName}
-                  </span>
+                  <span style={{ color: hrZone.color }}>{hrZone.shortName}</span>
                 )}
               </div>
               <div className="mt-2">
-                <span className="text-4xl font-black text-rose-300 tabular-nums">
+                <span className="font-display text-4xl sm:text-5xl font-bold text-[#f4f4f2] tabular-nums leading-none">
                   {telemetry.heartRateBpm > 0 ? telemetry.heartRateBpm : '—'}
                 </span>
-                <span className="text-xs text-slate-400 ml-1">BPM</span>
+                <span className="text-xs font-mono text-[#8c919a] ml-1">BPM</span>
               </div>
-              <div className="text-[11px] text-slate-500 mt-1">
+              <div className="text-[11px] font-mono text-[#6c727c] mt-1 truncate">
                 {telemetry.heartRateBpm > 0 ? hrZone.name : 'No HRM'}
               </div>
             </div>
 
-            <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 flex flex-col justify-between">
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                Speed / Dist
-              </div>
+            <div className="p-3.5 sm:p-4 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col justify-between min-w-0">
+              <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8c919a]">Speed</div>
               <div className="mt-2">
-                <span className="text-3xl font-black text-white tabular-nums">
+                <span className="font-display text-4xl sm:text-5xl font-bold text-[#f4f4f2] tabular-nums leading-none">
                   {telemetry.speedKmh.toFixed(1)}
                 </span>
-                <span className="text-xs text-slate-400 ml-1">km/h</span>
+                <span className="text-xs font-mono text-[#8c919a] ml-1">km/h</span>
               </div>
-              <div className="text-xs font-semibold text-cyan-300 tabular-nums mt-1">
+              <div className="text-xs font-mono text-[#c7cbd1] tabular-nums mt-1">
                 {(telemetry.distanceM / 1000).toFixed(2)} km
               </div>
             </div>
 
-            <div
-              className="p-4 rounded-2xl bg-[#0e1628] border-2 flex flex-col justify-between"
-              style={{ borderColor: rideMode === 'sim' || rideMode === 'freeride' ? `${gradeTheme.hex}88` : '#1e293b' }}
-            >
-              <div className="text-xs font-semibold uppercase tracking-wider text-slate-400 flex items-center justify-between">
-                <span>Elapsed</span>
-                {(rideMode === 'sim' || rideMode === 'freeride') && (
-                  <span className="font-bold tabular-nums" style={{ color: gradeTheme.hex }}>
-                    {telemetry.gradePct >= 0 ? '+' : ''}
-                    {telemetry.gradePct.toFixed(1)}%
-                  </span>
-                )}
-              </div>
-              <div className="mt-2 text-3xl font-black text-white tabular-nums">
-                {formatDuration(telemetry.elapsedSec)}
-              </div>
-              <div className="text-[11px] text-slate-400 tabular-nums mt-1">
-                {rideMode === 'sim' || rideMode === 'freeride'
-                  ? `Elev ${Math.round(telemetry.elevationM)}m (+${Math.round(telemetry.elevationGainM)}m)`
-                  : workoutSnap
-                    ? `Sisa ${formatDuration(workoutSnap.remainingTotalSec)}`
-                    : 'Manual Session'}
+            <div className="rounded-xl bg-[#131518] border border-white/[0.08] overflow-hidden flex flex-col justify-between min-w-0">
+              <div
+                className="h-[3px]"
+                style={{
+                  backgroundColor:
+                    rideMode === 'sim' || rideMode === 'freeride' ? gradeTheme.hex : 'rgba(255,255,255,0.08)',
+                }}
+              />
+              <div className="p-3.5 sm:p-4 flex-1 flex flex-col justify-between">
+                <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8c919a] flex items-center justify-between gap-1">
+                  <span>Elapsed</span>
+                  {(rideMode === 'sim' || rideMode === 'freeride') && (
+                    <span className="tabular-nums font-semibold" style={{ color: gradeTheme.hex }}>
+                      {telemetry.gradePct >= 0 ? '+' : ''}
+                      {telemetry.gradePct.toFixed(1)}%
+                    </span>
+                  )}
+                </div>
+                <div className="mt-2 font-display text-3xl sm:text-4xl font-bold text-[#f4f4f2] tabular-nums leading-none">
+                  {formatDuration(telemetry.elapsedSec)}
+                </div>
+                <div className="text-[11px] font-mono text-[#8c919a] tabular-nums mt-1 truncate">
+                  {rideMode === 'sim' || rideMode === 'freeride'
+                    ? `${Math.round(telemetry.elevationM)}m · +${Math.round(telemetry.elevationGainM)}m`
+                    : workoutSnap
+                      ? `Sisa ${formatDuration(workoutSnap.remainingTotalSec)}`
+                      : 'Manual'}
+                </div>
               </div>
             </div>
           </div>
 
           {rideMode === 'erg' && activeWorkout && workoutSnap && (
-            <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 space-y-4">
+            <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-cyan-500/20 text-cyan-300 text-[11px] font-bold uppercase">
-                      {workoutSnap.completed
-                        ? 'Workout Selesai'
-                        : workoutSnap.isFreeRide
-                          ? 'Free Ride'
-                          : 'ERG Active'}
-                    </span>
-                    <span className="text-sm font-bold text-white">
-                      {workoutSnap.currentSegment?.label ?? activeWorkout.name}
-                    </span>
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#f05423]">
+                    {workoutSnap.completed
+                      ? 'Workout Selesai'
+                      : workoutSnap.isFreeRide
+                        ? 'Free Ride'
+                        : 'ERG Active'}
+                  </div>
+                  <div className="text-base font-semibold text-[#f4f4f2] mt-0.5">
+                    {workoutSnap.currentSegment?.label ?? activeWorkout.name}
                   </div>
                   {workoutSnap.currentSegment?.cueText && (
-                    <p className="text-xs text-cyan-200/90 mt-1 flex items-center gap-1.5">
-                      <Flame className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                      {workoutSnap.currentSegment.cueText}
-                    </p>
+                    <p className="text-xs text-[#8c919a] mt-0.5">{workoutSnap.currentSegment.cueText}</p>
                   )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-3">
                   {workoutSnap.currentSegment && (
-                    <div className="px-3.5 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-right">
-                      <div className="text-[10px] text-slate-400 uppercase">Sisa Blok</div>
-                      <div className="text-lg font-black text-cyan-300 tabular-nums leading-tight">
+                    <div className="text-right pr-3 border-r border-white/[0.08]">
+                      <div className="text-[10px] font-mono uppercase tracking-wider text-[#8c919a]">
+                        Sisa Blok
+                      </div>
+                      <div className="font-display text-2xl font-bold text-[#f4f4f2] tabular-nums leading-none">
                         {formatDuration(workoutSnap.segmentRemainingSec)}
                       </div>
                     </div>
                   )}
 
-                  <div className="flex items-center gap-1 bg-slate-900 border border-slate-800 rounded-xl p-1">
-                    <button onClick={() => adjustIntensityBias(-5)} className="px-2 py-1 rounded-lg hover:bg-slate-800 text-xs font-bold text-slate-300 cursor-pointer">-5%</button>
-                    <button onClick={() => adjustIntensityBias(-1)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 cursor-pointer"><Minus className="w-3.5 h-3.5" /></button>
-                    <span className="px-2 text-xs font-bold text-amber-300 tabular-nums min-w-[48px] text-center">{intensityBiasPct}%</span>
-                    <button onClick={() => adjustIntensityBias(1)} className="p-1.5 rounded-lg hover:bg-slate-800 text-slate-300 cursor-pointer"><Plus className="w-3.5 h-3.5" /></button>
-                    <button onClick={() => adjustIntensityBias(5)} className="px-2 py-1 rounded-lg hover:bg-slate-800 text-xs font-bold text-slate-300 cursor-pointer">+5%</button>
+                  <div className="flex items-center gap-1 bg-[#0c0d0f] border border-white/[0.08] rounded-lg p-1 font-mono text-xs">
+                    <button onClick={() => adjustIntensityBias(-5)} className="px-2 py-1 rounded hover:bg-white/5 text-[#c7cbd1] cursor-pointer">-5%</button>
+                    <button onClick={() => adjustIntensityBias(-1)} className="p-1.5 rounded hover:bg-white/5 text-[#c7cbd1] cursor-pointer"><Minus className="w-3.5 h-3.5" /></button>
+                    <span className="px-2 font-semibold text-[#f05423] tabular-nums min-w-[48px] text-center">{intensityBiasPct}%</span>
+                    <button onClick={() => adjustIntensityBias(1)} className="p-1.5 rounded hover:bg-white/5 text-[#c7cbd1] cursor-pointer"><Plus className="w-3.5 h-3.5" /></button>
+                    <button onClick={() => adjustIntensityBias(5)} className="px-2 py-1 rounded hover:bg-white/5 text-[#c7cbd1] cursor-pointer">+5%</button>
                   </div>
 
                   <div className="flex items-center gap-1">
-                    <button onClick={() => skipWorkoutBlock(-1)} className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"><SkipBack className="w-4 h-4" /></button>
-                    <button onClick={() => skipWorkoutBlock(1)} className="p-2 rounded-xl bg-slate-900 hover:bg-slate-800 border border-slate-800 text-slate-300 cursor-pointer"><SkipForward className="w-4 h-4" /></button>
+                    <button onClick={() => skipWorkoutBlock(-1)} className="p-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] cursor-pointer"><SkipBack className="w-4 h-4" /></button>
+                    <button onClick={() => skipWorkoutBlock(1)} className="p-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-[#c7cbd1] cursor-pointer"><SkipForward className="w-4 h-4" /></button>
                   </div>
                 </div>
               </div>
@@ -556,45 +537,31 @@ export function RidePage() {
           )}
 
           {(rideMode === 'sim' || rideMode === 'freeride') && activeRoute && routeState && (
-            <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 space-y-4">
+            <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] space-y-4">
               <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
                 <div>
-                  <div className="flex items-center gap-2">
-                    <span className="px-2 py-0.5 rounded bg-emerald-500/20 text-emerald-300 text-[11px] font-bold uppercase">
-                      {rideMode === 'freeride' ? 'Free Ride Open Map' : 'SIM Mode'}
-                    </span>
-                    <span className="text-sm font-bold text-white">{activeRoute.name}</span>
-                  </div>
-                  <div className="text-xs text-slate-400 mt-1 flex flex-wrap gap-4">
-                    <span>
-                      Gradien:{' '}
-                      <strong className="tabular-nums" style={{ color: gradeTheme.hex }}>
-                        {routeState.gradePct >= 0 ? '+' : ''}
-                        {routeState.gradePct.toFixed(1)}% ({gradeTheme.label})
-                      </strong>
-                    </span>
-                    <span>
-                      150m depan:{' '}
-                      <strong className="text-cyan-300 tabular-nums">
-                        {routeState.upcomingGradePct >= 0 ? '+' : ''}
-                        {routeState.upcomingGradePct.toFixed(1)}%
-                      </strong>
+                  <div className="text-[11px] font-mono uppercase tracking-[0.14em] text-[#8c919a]">
+                    {rideMode === 'freeride' ? 'Free Ride Open Map' : 'SIM Route'} ·{' '}
+                    <span style={{ color: gradeTheme.hex }}>
+                      {routeState.gradePct >= 0 ? '+' : ''}
+                      {routeState.gradePct.toFixed(1)}% {gradeTheme.label}
                     </span>
                   </div>
+                  <div className="text-base font-semibold text-[#f4f4f2] mt-0.5">{activeRoute.name}</div>
                 </div>
 
                 <div className="flex items-center gap-2">
                   <button
                     onClick={triggerUTurn}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-amber-500/35 text-xs font-semibold text-amber-300 inline-flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-xs font-medium text-[#f4f4f2] inline-flex items-center gap-1.5 cursor-pointer"
                   >
                     <RotateCcw className="w-3.5 h-3.5" /> U-Turn
                   </button>
                   <button
                     onClick={() => setOpenMapVisible(true)}
-                    className="px-3 py-1.5 rounded-xl bg-slate-900 hover:bg-slate-800 border border-cyan-500/35 text-xs font-semibold text-cyan-300 inline-flex items-center gap-1 cursor-pointer"
+                    className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-xs font-medium text-[#f4f4f2] inline-flex items-center gap-1.5 cursor-pointer"
                   >
-                    <Globe className="w-3.5 h-3.5" /> Open Map
+                    <Globe className="w-3.5 h-3.5 text-[#f05423]" /> Open Map
                   </button>
                 </div>
               </div>
@@ -605,22 +572,22 @@ export function RidePage() {
                 height={320}
                 isOnline={isOnline}
               />
-              <ElevationChart route={activeRoute} currentDistanceM={telemetry.distanceM} height={150} />
+              <ElevationChart route={activeRoute} currentDistanceM={telemetry.distanceM} height={148} />
             </div>
           )}
         </>
       )}
 
-      {/* Trainer Difficulty (SIM/FreeRide) or Manual Resistance Strip */}
+      {/* Trainer Difficulty (SIM/FreeRide) */}
       {(rideMode === 'sim' || rideMode === 'freeride') && (
-        <div className="px-4 py-3 rounded-2xl bg-[#0e1628] border border-slate-800 flex flex-wrap items-center justify-between gap-3 text-xs">
-          <div className="text-slate-300">
-            Rute Aktif: <strong className="text-white">{activeRoute?.name}</strong>
+        <div className="px-4 py-3 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-wrap items-center justify-between gap-3 text-xs">
+          <div className="text-[#8c919a]">
+            Rute Aktif · <span className="text-[#f4f4f2] font-medium">{activeRoute?.name}</span>
           </div>
           <div className="flex items-center gap-3">
-            <span className="text-slate-400">
-              Trainer Difficulty:{' '}
-              <strong className="text-cyan-300 tabular-nums">{profile.trainerDifficulty}%</strong>
+            <span className="text-[#8c919a] font-mono">
+              Trainer Difficulty{' '}
+              <span className="text-[#f4f4f2] tabular-nums">{profile.trainerDifficulty}%</span>
             </span>
             <input
               type="range"
@@ -629,40 +596,43 @@ export function RidePage() {
               step={5}
               value={profile.trainerDifficulty}
               onChange={(e) => void updateProfile({ trainerDifficulty: Number(e.target.value) })}
-              className="w-32 accent-cyan-400"
+              className="w-32"
             />
           </div>
         </div>
       )}
 
+      {/* Manual Resistance Control */}
       {rideMode === 'resistance' && (
-        <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800 space-y-3">
+        <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08] space-y-3">
           <div className="flex items-center justify-between">
             <div>
-              <h2 className="font-semibold text-white text-sm">Manual Resistance Mode</h2>
-              <p className="text-xs text-slate-400">Atur beban resistansi trainer (0%–100%).</p>
+              <h2 className="font-semibold text-[#f4f4f2] text-sm">Manual Resistance</h2>
+              <p className="text-xs text-[#8c919a]">Atur beban resistansi trainer secara langsung (0%–100%).</p>
             </div>
-            <div className="text-2xl font-black text-cyan-300 tabular-nums">{manualResistancePct}%</div>
+            <div className="font-display text-3xl font-bold text-[#f05423] tabular-nums">
+              {manualResistancePct}%
+            </div>
           </div>
           <div className="flex items-center gap-3">
-            <button onClick={() => setManualResistancePct(manualResistancePct - 5)} className="px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold text-xs cursor-pointer">-5%</button>
-            <input type="range" min={0} max={100} value={manualResistancePct} onChange={(e) => setManualResistancePct(Number(e.target.value))} className="flex-1 accent-cyan-400" />
-            <button onClick={() => setManualResistancePct(manualResistancePct + 5)} className="px-3 py-1.5 rounded-xl bg-slate-800 text-white font-bold text-xs cursor-pointer">+5%</button>
+            <button onClick={() => setManualResistancePct(manualResistancePct - 5)} className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-[#f4f4f2] font-mono text-xs cursor-pointer">-5%</button>
+            <input type="range" min={0} max={100} value={manualResistancePct} onChange={(e) => setManualResistancePct(Number(e.target.value))} className="flex-1" />
+            <button onClick={() => setManualResistancePct(manualResistancePct + 5)} className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/[0.08] text-[#f4f4f2] font-mono text-xs cursor-pointer">+5%</button>
           </div>
         </div>
       )}
 
       {/* Virtual Simulator Live Controls */}
       {hasSimulator && (
-        <div className="p-3.5 rounded-2xl bg-indigo-950/30 border border-indigo-500/30 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
-          <div className="flex items-center gap-2 text-indigo-200 font-semibold">
-            <Cpu className="w-4 h-4 text-indigo-400" />
-            Virtual Trainer Controls (Offline Testing)
+        <div className="px-4 py-3 rounded-xl bg-[#131518] border border-white/[0.08] flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs">
+          <div className="flex items-center gap-2 text-[#f4f4f2] font-medium">
+            <Cpu className="w-4 h-4 text-[#f05423]" />
+            Virtual Trainer Simulator
           </div>
-          <div className="flex flex-wrap items-center gap-5">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-3 sm:gap-5 font-mono w-full sm:w-auto">
             <div className="flex items-center gap-2.5">
-              <span className="text-slate-300">
-                Effort: <strong className="text-cyan-300 tabular-nums">{simEffortW} W</strong>
+              <span className="text-[#8c919a] whitespace-nowrap">
+                Effort <span className="text-[#f4f4f2] tabular-nums">{simEffortW} W</span>
               </span>
               <input
                 type="range"
@@ -671,12 +641,12 @@ export function RidePage() {
                 step={5}
                 value={simEffortW}
                 onChange={(e) => setSimulatorEffort(Number(e.target.value), simCadenceRpm)}
-                className="w-32 accent-indigo-400"
+                className="flex-1 sm:flex-none sm:w-32"
               />
             </div>
             <div className="flex items-center gap-2.5">
-              <span className="text-slate-300">
-                Cadence: <strong className="text-emerald-300 tabular-nums">{simCadenceRpm} RPM</strong>
+              <span className="text-[#8c919a] whitespace-nowrap">
+                Cadence <span className="text-[#f4f4f2] tabular-nums">{simCadenceRpm} RPM</span>
               </span>
               <input
                 type="range"
@@ -685,7 +655,7 @@ export function RidePage() {
                 step={1}
                 value={simCadenceRpm}
                 onChange={(e) => setSimulatorEffort(simEffortW, Number(e.target.value))}
-                className="w-28 accent-emerald-400"
+                className="flex-1 sm:flex-none sm:w-28"
               />
             </div>
           </div>
@@ -693,8 +663,8 @@ export function RidePage() {
       )}
 
       {/* Rolling Live Telemetry Stream */}
-      <div className="p-4 rounded-2xl bg-[#0e1628] border border-slate-800">
-        <LiveTelemetryChart points={recordedPoints} windowSec={180} height={130} />
+      <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.08]">
+        <LiveTelemetryChart points={recordedPoints} windowSec={180} height={132} />
       </div>
 
       {/* Interactive Open Map Modal */}

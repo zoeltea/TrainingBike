@@ -340,7 +340,12 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   bankGeo.setAttribute('color', new THREE.Float32BufferAttribute(bankColors, 3));
   bankGeo.setIndex(bankIndices);
   bankGeo.computeVertexNormals();
-  const bankMat = new THREE.MeshLambertMaterial({ vertexColors: true, side: THREE.DoubleSide });
+  const bankMat = new THREE.MeshStandardMaterial({
+    vertexColors: true,
+    roughness: 0.92,
+    metalness: 0.0,
+    side: THREE.DoubleSide,
+  });
   const bankMesh = new THREE.Mesh(bankGeo, bankMat);
   bankMesh.receiveShadow = true;
   group.add(bankMesh);
@@ -352,8 +357,11 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   const stripMat = new THREE.MeshBasicMaterial({
     vertexColors: true,
     transparent: true,
-    opacity: 0.82,
+    opacity: 0.56,
     side: THREE.DoubleSide,
+    polygonOffset: true,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   group.add(new THREE.Mesh(stripGeo, stripMat));
 
@@ -363,9 +371,9 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   railGeo.setIndex(railIndices);
   railGeo.computeVertexNormals();
   const railMat = new THREE.MeshStandardMaterial({
-    color: 0x9aa5b1,
-    roughness: 0.42,
-    metalness: 0.65,
+    color: 0xa4adb8,
+    roughness: 0.36,
+    metalness: 0.72,
     side: THREE.DoubleSide,
   });
   const railMesh = new THREE.Mesh(railGeo, railMat);
@@ -373,23 +381,24 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   group.add(railMesh);
 
   const postGeo = new THREE.BoxGeometry(0.11, 0.86, 0.11);
-  const postMat = new THREE.MeshStandardMaterial({ color: 0x64748b, roughness: 0.5, metalness: 0.6 });
+  const postMat = new THREE.MeshStandardMaterial({ color: 0x64707d, roughness: 0.45, metalness: 0.65 });
   if (railPostTransforms.length > 0) {
     const postInst = new THREE.InstancedMesh(postGeo, postMat, railPostTransforms.length);
     railPostTransforms.forEach((m, idx) => postInst.setMatrixAt(idx, m));
     postInst.instanceMatrix.needsUpdate = true;
+    postInst.frustumCulled = false;
     group.add(postInst);
   }
 
-  // Roadside Delineator Bollards (white body + yellow/black cap)
+  // Roadside Delineator Bollards (white body + warm amber reflector cap)
   const bollardGeo = new THREE.BoxGeometry(0.14, 0.84, 0.09);
-  const bollardMat = new THREE.MeshStandardMaterial({ color: 0xf1f5f9, roughness: 0.55 });
+  const bollardMat = new THREE.MeshStandardMaterial({ color: 0xefede8, roughness: 0.55 });
   const reflectorGeo = new THREE.BoxGeometry(0.15, 0.22, 0.10);
   const reflectorMat = new THREE.MeshStandardMaterial({
-    color: 0xfacc15,
-    emissive: 0x854d0e,
-    emissiveIntensity: 0.35,
-    roughness: 0.35,
+    color: 0xf59e0b,
+    emissive: 0x78350f,
+    emissiveIntensity: 0.28,
+    roughness: 0.32,
   });
   if (bollardTransforms.length > 0) {
     const bInst = new THREE.InstancedMesh(bollardGeo, bollardMat, bollardTransforms.length);
@@ -401,10 +410,12 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
     });
     bInst.instanceMatrix.needsUpdate = true;
     rInst.instanceMatrix.needsUpdate = true;
+    bInst.frustumCulled = false;
+    rInst.frustumCulled = false;
     group.add(bInst, rInst);
   }
 
-  // 5. Dynamic Glowing Forward Gradient Chevrons (5 crisp chevrons ahead of cyclist!)
+  // 5. Smoothly Fading Forward Gradient Chevrons (zero pop at wrap boundary)
   const chevronGeo = createChevronGeometry();
   const chevronMeshes: THREE.Mesh[] = [];
   const chevronMats: THREE.MeshBasicMaterial[] = [];
@@ -413,9 +424,12 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
     const mat = new THREE.MeshBasicMaterial({
       color: 0x34d399,
       transparent: true,
-      opacity: 0.78,
+      opacity: 0.5,
       side: THREE.DoubleSide,
       depthWrite: false,
+      polygonOffset: true,
+      polygonOffsetFactor: -2,
+      polygonOffsetUnits: -2,
     });
     const mesh = new THREE.Mesh(chevronGeo, mat);
     group.add(mesh);
@@ -428,12 +442,18 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
   const vY = new THREE.Vector3();
   const vZ = new THREE.Vector3();
 
+  const smoothstep = (edge0: number, edge1: number, x: number) => {
+    const t = Math.max(0, Math.min(1, (x - edge0) / (edge1 - edge0)));
+    return t * t * (3 - 2 * t);
+  };
+
   const updateChevrons = (riderDistanceM: number, timeSec: number) => {
-    const spacingM = 7.5;
-    const flowOffset = (timeSec * 3.2) % spacingM;
+    const spacingM = 8.0;
+    const totalSpanM = chevronMeshes.length * spacingM;
+    const flowOffset = (timeSec * 2.8) % spacingM;
 
     for (let i = 0; i < chevronMeshes.length; i++) {
-      const aheadM = 3.2 + i * spacingM + flowOffset;
+      const aheadM = 2.6 + i * spacingM + flowOffset;
       const sampleD = riderDistanceM + aheadM;
       const mesh = chevronMeshes[i];
 
@@ -444,14 +464,12 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
 
       mesh.visible = true;
       const f = sampleFrame(sampleD);
-      // Center cleanly in rider's lane (+1.35m right of center)
       mesh.position.set(
-        f.position.x + f.right.x * 1.35 + f.up.x * 0.055,
-        f.position.y + f.right.y * 1.35 + f.up.y * 0.055,
-        f.position.z + f.right.z * 1.35 + f.up.z * 0.055,
+        f.position.x + f.right.x * 1.32 + f.up.x * 0.045,
+        f.position.y + f.right.y * 1.32 + f.up.y * 0.045,
+        f.position.z + f.right.z * 1.32 + f.up.z * 0.045,
       );
 
-      // Strictly right-handed rotation basis (det = +1) so local +Z points FORWARD along +tangent!
       const basis = computeRightHandedForwardBasis(f);
       vX.set(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z);
       vY.set(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z);
@@ -462,9 +480,11 @@ export function buildRoad3DVisual(route: Route): Road3DVisual {
       const colorHex = interpolateGradientHex(f.gradePct);
       const mat = chevronMats[i];
       mat.color.setHex(colorHex);
-      const fade = Math.max(0.14, 1 - i / chevronMeshes.length);
-      const wave = 0.78 + 0.22 * Math.sin(timeSec * 4.5 - i * 0.8);
-      mat.opacity = fade * wave * 0.85;
+
+      // Continuous fade-in near rider and fade-out at far horizon so modulo wrap is completely invisible
+      const fadeIn = smoothstep(2.6, 8.8, aheadM);
+      const fadeOut = 1 - smoothstep(totalSpanM - 10, totalSpanM + 2.6, aheadM);
+      mat.opacity = fadeIn * fadeOut * 0.56;
     }
   };
 

@@ -41,11 +41,6 @@ function worldPxToLatLon(wx: number, wy: number, zoom: number): { lat: number; l
   return { lat, lon };
 }
 
-/**
- * Interactive Open Map modal for Free Ride Exploration:
- * - 100% Offline: click any North Bandung hub node (Start -> Destination) on the connected road graph.
- * - Online: click ANY point on the Google Map / Satellite to route there on-the-fly!
- */
 export function OpenMapModal({
   open,
   onClose,
@@ -125,24 +120,24 @@ export function OpenMapModal({
   };
 
   return (
-    <div className="fixed inset-0 z-50 bg-slate-950/85 backdrop-blur-sm flex items-center justify-center p-3 sm:p-5">
-      <div className="w-full max-w-5xl rounded-2xl bg-[#0e1628] border border-cyan-500/35 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
+    <div className="fixed inset-0 z-50 bg-black/80 flex items-center justify-center p-3 sm:p-5">
+      <div className="w-full max-w-5xl rounded-xl bg-[#131518] border border-white/12 shadow-2xl overflow-hidden flex flex-col max-h-[92vh]">
         {/* Header */}
-        <div className="px-5 py-3.5 border-b border-slate-800 flex items-center justify-between gap-3">
-          <div className="flex items-center gap-2.5">
-            <div className="p-2 rounded-xl bg-cyan-500/15 text-cyan-400">
-              <Globe className="w-4 h-4" />
-            </div>
+        <div className="px-5 py-4 border-b border-white/[0.08] flex items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <Globe className="w-4 h-4 text-[#f05423] shrink-0" />
             <div>
-              <h2 className="text-sm font-bold text-white">Free Ride — Open Map Explorer</h2>
-              <p className="text-[11px] text-slate-400">
-                Pilih titik di jaringan jalan <strong>Bandung Utara (100% Offline)</strong>, atau klik titik mana saja di peta untuk menyambung rute langsung (Online).
+              <h2 className="font-display uppercase tracking-wide text-lg font-bold text-[#f4f4f2] leading-none">
+                Free Ride — Open Map Explorer
+              </h2>
+              <p className="text-xs text-[#8c919a] mt-1">
+                Pilih titik di jaringan jalan Bandung Utara (100% Offline), atau klik titik mana saja di peta untuk menyambung rute langsung (Online).
               </p>
             </div>
           </div>
           <button
             onClick={onClose}
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-lg text-[#8c919a] hover:text-[#f4f4f2] hover:bg-white/5 cursor-pointer"
           >
             <X className="w-4 h-4" />
           </button>
@@ -152,19 +147,17 @@ export function OpenMapModal({
         <div className="p-4 space-y-4 overflow-y-auto">
           <div
             onClick={handleMapClick}
-            style={{ height: 390 }}
-            className="relative w-full rounded-xl overflow-hidden bg-[#0a1222] border border-slate-800 cursor-crosshair select-none"
+            className="relative w-full h-[260px] sm:h-[360px] rounded-lg overflow-hidden bg-[#0c0d0f] border border-white/10 cursor-crosshair select-none"
           >
             <div
-              className="absolute inset-0 opacity-25 pointer-events-none"
+              className="absolute inset-0 opacity-20 pointer-events-none"
               style={{
                 backgroundImage:
-                  'linear-gradient(to right, #1e293b 1px, transparent 1px), linear-gradient(to bottom, #1e293b 1px, transparent 1px)',
+                  'linear-gradient(to right, rgba(255,255,255,0.12) 1px, transparent 1px), linear-gradient(to bottom, rgba(255,255,255,0.12) 1px, transparent 1px)',
                 backgroundSize: '32px 32px',
               }}
             />
 
-            {/* Map Tiles */}
             <div className="absolute inset-0 pointer-events-none">
               {tiles.map((t) => (
                 <img
@@ -178,21 +171,20 @@ export function OpenMapModal({
                     top: `${(t.top / viewH) * 100}%`,
                     width: `${(TILE_SIZE / viewW) * 100}%`,
                     height: `${(TILE_SIZE / viewH) * 100}%`,
-                    filter: effectiveLayer === 'roadmap' ? 'brightness(0.86)' : 'brightness(0.9)',
+                    filter: effectiveLayer === 'roadmap' ? 'brightness(0.76) saturate(0.75)' : 'brightness(0.84)',
                   }}
                 />
               ))}
             </div>
 
-            {/* Offline Connected Bandung North Road Graph SVG Overlay */}
             <svg viewBox={`0 0 ${viewW} ${viewH}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
               {BANDUNG_OPEN_EDGES.map((edge) => (
                 <polyline
                   key={edge.id}
                   fill="none"
-                  stroke="#38bdf8"
-                  strokeWidth={4}
-                  strokeOpacity={0.75}
+                  stroke="#f4f4f2"
+                  strokeWidth={3.2}
+                  strokeOpacity={0.7}
                   strokeLinecap="round"
                   points={edge.points
                     .filter((p) => p.lat !== undefined && p.lon !== undefined)
@@ -204,18 +196,16 @@ export function OpenMapModal({
                 />
               ))}
 
-              {/* Active Rider Position */}
               {riderState?.lat !== undefined && riderState?.lon !== undefined && (() => {
                 const rp = project(riderState.lat, riderState.lon);
                 return (
                   <g transform={`translate(${rp.x}, ${rp.y})`}>
-                    <circle r={12} fill="#22d3ee" fillOpacity={0.3} />
-                    <circle r={6} fill="#22d3ee" stroke="#ffffff" strokeWidth={2} />
+                    <circle r={12} fill="#f05423" fillOpacity={0.28} />
+                    <circle r={6} fill="#f05423" stroke="#f4f4f2" strokeWidth={2} />
                   </g>
                 );
               })()}
 
-              {/* Offline Hub Nodes */}
               {BANDUNG_OPEN_NODES.map((node) => {
                 const pt = project(node.lat, node.lon);
                 const isStart = node.id === selectedStartId;
@@ -225,10 +215,10 @@ export function OpenMapModal({
                     <circle
                       cx={pt.x}
                       cy={pt.y}
-                      r={isStart || isDest ? 7 : 5}
-                      fill={isStart ? '#10b981' : isDest ? '#f43f5e' : '#0f172a'}
-                      stroke="#ffffff"
-                      strokeWidth={2}
+                      r={isStart || isDest ? 6.5 : 4.5}
+                      fill={isStart ? '#10b981' : isDest ? '#f05423' : '#131518'}
+                      stroke="#f4f4f2"
+                      strokeWidth={1.8}
                     />
                     <g transform={`translate(${pt.x + 8}, ${pt.y + 4})`}>
                       <rect
@@ -236,11 +226,11 @@ export function OpenMapModal({
                         y={-11}
                         width={node.name.length * 5.8 + 8}
                         height={15}
-                        rx={4}
-                        fill="#090d16"
-                        fillOpacity={0.84}
+                        rx={3}
+                        fill="#101215"
+                        fillOpacity={0.9}
                       />
-                      <text fill="#f8fafc" fontSize="10" fontWeight="600">
+                      <text fill="#f4f4f2" fontSize="10" fontWeight="600">
                         {node.name}
                       </text>
                     </g>
@@ -248,86 +238,73 @@ export function OpenMapModal({
                 );
               })}
 
-              {/* Clicked Custom Pin */}
               {clickedPin && (() => {
                 const cp = project(clickedPin.lat, clickedPin.lon);
                 return (
                   <g transform={`translate(${cp.x}, ${cp.y})`}>
-                    <circle r={11} fill="#facc15" fillOpacity={0.3} />
-                    <circle r={6} fill="#facc15" stroke="#090d16" strokeWidth={2} />
+                    <circle r={11} fill="#eab308" fillOpacity={0.3} />
+                    <circle r={6} fill="#eab308" stroke="#0c0d0f" strokeWidth={2} />
                   </g>
                 );
               })()}
             </svg>
 
-            {/* Map Controls Overlay (stop propagation so clicking buttons doesn't drop a pin) */}
             <div
               onClick={(e) => e.stopPropagation()}
               className="absolute top-3 right-3 flex items-center gap-1.5"
             >
-              <div className="inline-flex rounded-xl bg-slate-950/90 border border-slate-700 p-0.5 text-[11px]">
+              <div className="inline-flex rounded-lg bg-[#101215]/92 border border-white/10 p-0.5 text-[11px]">
                 {(['roadmap', 'hybrid', 'offline'] as const).map((l) => (
                   <button
                     key={l}
                     onClick={() => setLayer(l)}
-                    className={`px-2.5 py-1 rounded-lg font-semibold cursor-pointer ${
-                      effectiveLayer === l ? 'bg-cyan-500 text-slate-950' : 'text-slate-300'
+                    className={`px-2.5 py-1 rounded font-medium cursor-pointer ${
+                      effectiveLayer === l ? 'bg-[#f05423] text-[#f4f4f2]' : 'text-[#8c919a] hover:text-[#f4f4f2]'
                     }`}
                   >
-                    {l === 'roadmap' ? 'Google Map' : l === 'hybrid' ? 'Satelit' : 'Offline'}
+                    {l === 'roadmap' ? 'Map' : l === 'hybrid' ? 'Satelit' : 'Offline'}
                   </button>
                 ))}
               </div>
-              <div className="inline-flex rounded-xl bg-slate-950/90 border border-slate-700 overflow-hidden">
+              <div className="inline-flex rounded-lg bg-[#101215]/92 border border-white/10 overflow-hidden">
                 <button
                   onClick={() => setZoom((z) => Math.max(11, z - 1))}
-                  className="p-1.5 text-slate-300 hover:bg-slate-800 cursor-pointer"
+                  className="p-1.5 text-[#c7cbd1] hover:bg-white/5 cursor-pointer"
                 >
                   <ZoomOut className="w-3.5 h-3.5" />
                 </button>
                 <button
                   onClick={() => setZoom((z) => Math.min(16, z + 1))}
-                  className="p-1.5 text-slate-300 hover:bg-slate-800 border-l border-slate-800 cursor-pointer"
+                  className="p-1.5 text-[#c7cbd1] hover:bg-white/5 border-l border-white/10 cursor-pointer"
                 >
                   <ZoomIn className="w-3.5 h-3.5" />
                 </button>
               </div>
             </div>
 
-            {/* Pan Controls */}
             <div
               onClick={(e) => e.stopPropagation()}
-              className="absolute bottom-3 right-3 flex items-center gap-1 bg-slate-950/90 border border-slate-700 rounded-xl p-1 text-[10px] text-slate-300"
+              className="absolute bottom-3 right-3 flex items-center gap-1 bg-[#101215]/92 border border-white/10 rounded-lg p-1 text-[10px] font-mono text-[#c7cbd1]"
             >
-              <button onClick={() => pan(0.015, 0)} className="px-2 py-1 hover:bg-slate-800 rounded cursor-pointer">
-                ↑
-              </button>
-              <button onClick={() => pan(-0.015, 0)} className="px-2 py-1 hover:bg-slate-800 rounded cursor-pointer">
-                ↓
-              </button>
-              <button onClick={() => pan(0, -0.015)} className="px-2 py-1 hover:bg-slate-800 rounded cursor-pointer">
-                ←
-              </button>
-              <button onClick={() => pan(0, 0.015)} className="px-2 py-1 hover:bg-slate-800 rounded cursor-pointer">
-                →
-              </button>
+              <button onClick={() => pan(0.015, 0)} className="px-2 py-1 hover:bg-white/5 rounded cursor-pointer">↑</button>
+              <button onClick={() => pan(-0.015, 0)} className="px-2 py-1 hover:bg-white/5 rounded cursor-pointer">↓</button>
+              <button onClick={() => pan(0, -0.015)} className="px-2 py-1 hover:bg-white/5 rounded cursor-pointer">←</button>
+              <button onClick={() => pan(0, 0.015)} className="px-2 py-1 hover:bg-white/5 rounded cursor-pointer">→</button>
             </div>
           </div>
 
-          {/* Controls: Offline Hub Picker + Online Clicked Pin Action */}
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            {/* 100% Offline Bandung North Open Graph Picker */}
-            <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 space-y-3">
-              <div className="text-xs font-semibold text-cyan-300 flex items-center gap-1.5">
-                <Compass className="w-4 h-4" /> Jaringan Jalan Terbuka Bandung Utara (100% Offline)
+            <div className="p-4 rounded-lg bg-[#181b20] border border-white/[0.08] space-y-3">
+              <div className="text-xs font-semibold text-[#f4f4f2] flex items-center gap-1.5">
+                <Compass className="w-4 h-4 text-[#f05423]" /> Jaringan Jalan Bandung Utara (Offline)
               </div>
-              <div className="grid grid-cols-2 gap-2.5 text-xs">
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5 text-xs">
                 <div>
-                  <label className="block text-slate-400 mb-1">Titik Start (Hijau)</label>
+                  <label className="block text-[#8c919a] mb-1">Titik Start</label>
                   <select
                     value={selectedStartId}
                     onChange={(e) => setSelectedStartId(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0c0d0f] border border-white/10 text-[#f4f4f2]"
                   >
                     {BANDUNG_OPEN_NODES.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -337,11 +314,11 @@ export function OpenMapModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-slate-400 mb-1">Arah Tujuan (Merah)</label>
+                  <label className="block text-[#8c919a] mb-1">Arah Tujuan</label>
                   <select
                     value={selectedDestId}
                     onChange={(e) => setSelectedDestId(e.target.value)}
-                    className="w-full px-2.5 py-2 rounded-lg bg-slate-950 border border-slate-700 text-white"
+                    className="w-full px-2.5 py-2 rounded-lg bg-[#0c0d0f] border border-white/10 text-[#f4f4f2]"
                   >
                     {BANDUNG_OPEN_NODES.map((n) => (
                       <option key={n.id} value={n.id}>
@@ -356,38 +333,37 @@ export function OpenMapModal({
                   onSelectOfflineHub(selectedStartId, selectedDestId);
                   onClose();
                 }}
-                className="w-full px-4 py-2 rounded-xl bg-cyan-500 hover:bg-cyan-400 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Navigation className="w-3.5 h-3.5" /> Mulai Free Ride Offline dari Titik Ini
+                <Navigation className="w-3.5 h-3.5" /> Mulai Free Ride Offline
               </button>
             </div>
 
-            {/* Online Click-to-Reroute Any Point on Map */}
-            <div className="p-4 rounded-xl bg-slate-900/90 border border-slate-800 flex flex-col justify-between gap-3">
+            <div className="p-4 rounded-lg bg-[#181b20] border border-white/[0.08] flex flex-col justify-between gap-3">
               <div>
-                <div className="text-xs font-semibold text-amber-300 flex items-center gap-1.5">
-                  <MapPin className="w-4 h-4" /> Klik Tujuan Bebas di Peta (Online Reroute)
+                <div className="text-xs font-semibold text-[#f4f4f2] flex items-center gap-1.5">
+                  <MapPin className="w-4 h-4 text-amber-400" /> Klik Tujuan Bebas di Peta (Online Reroute)
                 </div>
-                <p className="text-[11px] text-slate-400 mt-1">
-                  Klik titik mana saja di peta di atas untuk menjatuhkan pin kuning, lalu sambungkan rute 3D dari posisimu sekarang ke pin tersebut tanpa menghentikan latihan.
+                <p className="text-[11px] text-[#8c919a] mt-1">
+                  Klik titik mana saja di peta di atas untuk menjatuhkan pin kuning, lalu sambungkan rute 3D dari posisimu sekarang tanpa menghentikan latihan.
                 </p>
                 {clickedPin && (
-                  <div className="mt-2 px-2.5 py-1.5 rounded-lg bg-amber-500/10 border border-amber-500/30 text-[11px] font-mono text-amber-200">
-                    Pin Dipilih: {clickedPin.lat.toFixed(5)}, {clickedPin.lon.toFixed(5)}
+                  <div className="mt-2 px-2.5 py-1.5 rounded bg-[#0c0d0f] border border-white/10 text-[11px] font-mono text-amber-300">
+                    Pin: {clickedPin.lat.toFixed(5)}, {clickedPin.lon.toFixed(5)}
                   </div>
                 )}
               </div>
               <button
                 disabled={!clickedPin || !isOnline || loadingOnline}
                 onClick={() => void handleGoToOnlinePin()}
-                className="w-full px-4 py-2 rounded-xl bg-amber-500 hover:bg-amber-400 disabled:opacity-40 text-slate-950 font-bold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
+                className="w-full px-4 py-2 rounded-lg bg-[#1f2329] hover:bg-[#2a2f38] border border-white/12 disabled:opacity-40 text-[#f4f4f2] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
                 {loadingOnline ? (
                   <>
-                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Menyambungkan Rute & Elevasi...
+                    <Loader2 className="w-3.5 h-3.5 animate-spin" /> Menyambungkan Rute &amp; Elevasi...
                   </>
                 ) : !isOnline ? (
-                  'Butuh Internet untuk Pin Bebas Online'
+                  'Butuh Internet untuk Pin Online'
                 ) : (
                   'Arahkan Sepeda ke Pin Kuning Ini'
                 )}

@@ -29,27 +29,28 @@ export function WorkoutChart({
     return (
       <div
         style={{ height }}
-        className="w-full rounded-xl bg-slate-900/70 border border-slate-800 flex items-center justify-center text-xs text-slate-500"
+        className="w-full rounded-lg bg-[#0c0d0f] border border-white/[0.07] flex items-center justify-center text-xs text-[#6c727c]"
       >
         Belum ada blok latihan
       </div>
     );
   }
 
-  const maxRatio = Math.max(
-    1.25,
-    ...segments.map((s) =>
-      Math.max(
-        resolvePowerToFtpRatio(s.powerStart, s.unit, ftp) * biasScale,
-        resolvePowerToFtpRatio(s.powerEnd, s.unit, ftp) * biasScale,
+  const maxRatio =
+    Math.max(
+      1.25,
+      ...segments.map((s) =>
+        Math.max(
+          resolvePowerToFtpRatio(s.powerStart, s.unit, ftp) * biasScale,
+          resolvePowerToFtpRatio(s.powerEnd, s.unit, ftp) * biasScale,
+        ),
       ),
-    ),
-  ) * 1.1;
+    ) * 1.1;
 
   const vw = 1000;
   const vh = 200;
   const padTop = compact ? 6 : 16;
-  const padBottom = compact ? 4 : 20;
+  const padBottom = compact ? 4 : 18;
   const plotH = vh - padTop - padBottom;
 
   const toX = (sec: number) => (sec / totalSec) * vw;
@@ -58,7 +59,6 @@ export function WorkoutChart({
   const ftpLineY = toY(1.0);
   const playheadX = elapsedSec !== undefined ? toX(Math.min(elapsedSec, totalSec)) : null;
 
-  // Build recorded power polyline overlay if riding
   let powerTrace = '';
   if (recordedPoints && recordedPoints.length > 1 && !compact) {
     const step = Math.max(1, Math.floor(recordedPoints.length / 300));
@@ -78,9 +78,8 @@ export function WorkoutChart({
         viewBox={`0 0 ${vw} ${vh}`}
         preserveAspectRatio="none"
         style={{ height }}
-        className="w-full rounded-xl bg-slate-950/90 border border-slate-800/80 overflow-hidden"
+        className="w-full rounded-lg bg-[#0c0d0f] border border-white/[0.07] overflow-hidden block"
       >
-        {/* Subtle horizontal reference grid */}
         {!compact &&
           [0.5, 0.75, 1.0, 1.25].map((r) => {
             if (r > maxRatio) return null;
@@ -92,15 +91,15 @@ export function WorkoutChart({
                 x2={vw}
                 y1={y}
                 y2={y}
-                stroke={r === 1.0 ? '#facc15' : '#1e293b'}
-                strokeOpacity={r === 1.0 ? 0.45 : 0.8}
-                strokeDasharray={r === 1.0 ? '6 5' : undefined}
-                strokeWidth={r === 1.0 ? 1.5 : 1}
+                stroke={r === 1.0 ? '#eab308' : '#ffffff'}
+                strokeOpacity={r === 1.0 ? 0.35 : 0.06}
+                strokeDasharray={r === 1.0 ? '5 4' : undefined}
+                strokeWidth={1}
+                vectorEffect="non-scaling-stroke"
               />
             );
           })}
 
-        {/* Workout segments */}
         {segments.map((seg) => {
           const x1 = toX(seg.startSec);
           const x2 = toX(seg.endSec);
@@ -114,7 +113,7 @@ export function WorkoutChart({
           const yEnd = toY(rEnd);
           const yBase = padTop + plotH;
           const midRatio = (rStart + rEnd) / 2;
-          const fill = seg.isFreeRide ? '#64748b' : getPowerZoneColorByRatio(midRatio);
+          const fill = seg.isFreeRide ? '#6b7280' : getPowerZoneColorByRatio(midRatio);
 
           const isPast = elapsedSec !== undefined && seg.endSec <= elapsedSec;
           const isActive =
@@ -127,8 +126,8 @@ export function WorkoutChart({
               <polygon
                 points={points}
                 fill={fill}
-                fillOpacity={isActive ? 0.92 : isPast ? 0.35 : 0.72}
-                stroke="#090d16"
+                fillOpacity={isActive ? 0.88 : isPast ? 0.28 : 0.62}
+                stroke="#0c0d0f"
                 strokeWidth={compact ? 0.8 : 1.5}
               />
               {seg.isFreeRide && !compact && (
@@ -137,56 +136,48 @@ export function WorkoutChart({
                   x2={x2}
                   y1={yStart}
                   y2={yEnd}
-                  stroke="#e2e8f0"
+                  stroke="#f4f4f2"
                   strokeDasharray="4 4"
-                  strokeWidth={2}
+                  strokeWidth={1.5}
+                  vectorEffect="non-scaling-stroke"
                 />
               )}
             </g>
           );
         })}
 
-        {/* Actual recorded power trace */}
         {powerTrace && (
           <polyline
             fill="none"
-            stroke="#ffffff"
-            strokeWidth={2.4}
-            strokeOpacity={0.9}
+            stroke="#f4f4f2"
+            strokeWidth={2}
+            strokeOpacity={0.92}
+            vectorEffect="non-scaling-stroke"
             points={powerTrace}
           />
         )}
 
-        {/* Active Playhead */}
         {playheadX !== null && (
-          <g>
-            <line
-              x1={playheadX}
-              x2={playheadX}
-              y1={0}
-              y2={vh}
-              stroke="#22d3ee"
-              strokeWidth={3}
-            />
-            <circle cx={playheadX} cy={padTop + 4} r={5} fill="#22d3ee" />
-          </g>
-        )}
-
-        {/* FTP Label */}
-        {!compact && (
-          <text
-            x={vw - 8}
-            y={Math.max(14, ftpLineY - 5)}
-            textAnchor="end"
-            fill="#facc15"
-            fontSize="11"
-            fontWeight="700"
-            opacity="0.85"
-          >
-            FTP {ftp}W
-          </text>
+          <line
+            x1={playheadX}
+            x2={playheadX}
+            y1={0}
+            y2={vh}
+            stroke="#f05423"
+            strokeWidth={2.2}
+            vectorEffect="non-scaling-stroke"
+          />
         )}
       </svg>
+
+      {!compact && (
+        <div
+          className="absolute right-2 text-[10px] font-mono text-amber-400/80 pointer-events-none tabular-nums"
+          style={{ top: `${Math.max(4, ((ftpLineY - 16) / vh) * 100)}%` }}
+        >
+          FTP {ftp}W
+        </div>
+      )}
     </div>
   );
 }
