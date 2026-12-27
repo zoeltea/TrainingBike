@@ -1,8 +1,17 @@
 import { useEffect, useState } from 'react';
-import { Database, Heart, Save, User, Zap } from 'lucide-react';
+import { Box, Database, Heart, Save, User, Zap } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { getHrZones, getPowerZones } from '../core/zones';
-import type { PowerSmoothing, RiderProfile } from '../types/cycling';
+import type {
+  CockpitViewMode,
+  GraphicsQuality,
+  PowerSmoothing,
+  RiderProfile,
+  WorldTimeOfDay,
+} from '../types/cycling';
+
+const JERSEY_SWATCHES = ['#06b6d4', '#ef4444', '#f59e0b', '#10b981', '#8b5cf6', '#f43f5e', '#f8fafc'];
+const BIKE_SWATCHES = ['#e2e8f0', '#0ea5e9', '#facc15', '#ef4444', '#22c55e', '#1e293b'];
 
 export function ProfilePage() {
   const profile = useAppStore((s) => s.profile);
@@ -35,6 +44,11 @@ export function ProfilePage() {
       defaultSmoothing: form.defaultSmoothing,
       trainerDifficulty: Math.max(0, Math.min(100, Math.round(form.trainerDifficulty))),
       audioCuesEnabled: form.audioCuesEnabled,
+      cockpitView: form.cockpitView ?? '3d',
+      graphicsQuality: form.graphicsQuality ?? 'medium',
+      worldTimeOfDay: form.worldTimeOfDay ?? 'morning',
+      jerseyColor: form.jerseyColor ?? '#06b6d4',
+      bikeColor: form.bikeColor ?? '#e2e8f0',
     });
   };
 
@@ -188,6 +202,87 @@ export function ProfilePage() {
                 onChange={(e) => setForm({ ...form, crr: Number(e.target.value) })}
                 className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-sm text-white tabular-nums"
               />
+            </div>
+          </div>
+
+          {/* 3D Avatar & Graphics Settings */}
+          <div className="pt-4 border-t border-slate-800 space-y-3">
+            <div className="text-xs font-semibold text-cyan-300 flex items-center gap-1.5">
+              <Box className="w-4 h-4" /> Kustomisasi Avatar 3D &amp; Grafis
+            </div>
+
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+              <div>
+                <label className="block text-slate-400 mb-1.5">Warna Jersey Pesepeda 3D</label>
+                <div className="flex items-center gap-2">
+                  {JERSEY_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setForm({ ...form, jerseyColor: c })}
+                      className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                        (form.jerseyColor ?? '#06b6d4') === c ? 'border-white scale-110' : 'border-slate-700'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1.5">Warna Frame Sepeda 3D</label>
+                <div className="flex items-center gap-2">
+                  {BIKE_SWATCHES.map((c) => (
+                    <button
+                      key={c}
+                      type="button"
+                      onClick={() => setForm({ ...form, bikeColor: c })}
+                      className={`w-6 h-6 rounded-full border-2 cursor-pointer ${
+                        (form.bikeColor ?? '#e2e8f0') === c ? 'border-cyan-400 scale-110' : 'border-slate-700'
+                      }`}
+                      style={{ backgroundColor: c }}
+                    />
+                  ))}
+                </div>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1">Tampilan Cockpit Default</label>
+                <select
+                  value={form.cockpitView ?? '3d'}
+                  onChange={(e) => setForm({ ...form, cockpitView: e.target.value as CockpitViewMode })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                >
+                  <option value="3d">3D Virtual World + PiP Map</option>
+                  <option value="classic">Classic Telemetry Dashboard</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-slate-400 mb-1">Kualitas Grafis 3D</label>
+                <select
+                  value={form.graphicsQuality ?? 'medium'}
+                  onChange={(e) => setForm({ ...form, graphicsQuality: e.target.value as GraphicsQuality })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                >
+                  <option value="low">Low (Laptop Hemat Daya / Android)</option>
+                  <option value="medium">Medium (Seimbang — Recommended)</option>
+                  <option value="high">High (Detail Penuh &amp; Soft Shadows)</option>
+                </select>
+              </div>
+
+              <div className="sm:col-span-2">
+                <label className="block text-slate-400 mb-1">Suasana Waktu 3D Default</label>
+                <select
+                  value={form.worldTimeOfDay ?? 'morning'}
+                  onChange={(e) => setForm({ ...form, worldTimeOfDay: e.target.value as WorldTimeOfDay })}
+                  className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white"
+                >
+                  <option value="morning">Pagi Cerah Bandung</option>
+                  <option value="sunset">Golden Hour / Senja</option>
+                  <option value="night">Malam Neon (+ Lampu Depan Sepeda)</option>
+                </select>
+              </div>
             </div>
           </div>
 

@@ -2,6 +2,7 @@ import { useEffect } from 'react';
 import { Layout } from './components/Layout';
 import { useAppStore } from './store/useAppStore';
 import { RidePage } from './pages/RidePage';
+import { PlansPage } from './pages/PlansPage';
 import { WorkoutsPage } from './pages/WorkoutsPage';
 import { RoutesPage } from './pages/RoutesPage';
 import { SensorsPage } from './pages/SensorsPage';
@@ -31,6 +32,7 @@ export function App() {
   return (
     <Layout>
       {activeTab === 'ride' && <RidePage />}
+      {activeTab === 'plans' && <PlansPage />}
       {activeTab === 'workouts' && <WorkoutsPage />}
       {activeTab === 'routes' && <RoutesPage />}
       {activeTab === 'sensors' && <SensorsPage />}

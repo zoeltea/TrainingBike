@@ -2,6 +2,7 @@ import type { ReactNode } from 'react';
 import {
   Activity,
   Bluetooth,
+  CalendarRange,
   Dumbbell,
   Gauge,
   History,
@@ -15,6 +16,7 @@ import { ElectronBlePickerModal } from './ElectronBlePickerModal';
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; icon: typeof Gauge }> = [
   { id: 'ride', label: 'Cockpit', icon: Gauge },
+  { id: 'plans', label: 'Plans', icon: CalendarRange },
   { id: 'workouts', label: 'Workouts', icon: Dumbbell },
   { id: 'routes', label: 'SIM Routes', icon: Mountain },
   { id: 'sensors', label: 'Sensors', icon: Bluetooth },

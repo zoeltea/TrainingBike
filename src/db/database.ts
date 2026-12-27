@@ -1,5 +1,12 @@
 import Dexie, { type EntityTable } from 'dexie';
-import type { ActivityRecord, RiderProfile, Route, Workout } from '../types/cycling';
+import type {
+  ActivityRecord,
+  OfflineMapTile,
+  RiderProfile,
+  Route,
+  TrainingPlan,
+  Workout,
+} from '../types/cycling';
 import { PRESET_WORKOUTS } from '../core/workout/presets';
 import { PRESET_ROUTES } from '../core/routes/presets';
 
@@ -18,6 +25,11 @@ export const DEFAULT_RIDER_PROFILE: RiderProfile = {
   trainerDifficulty: 50,
   audioCuesEnabled: true,
   powerMatchEnabled: false,
+  cockpitView: '3d',
+  graphicsQuality: 'medium',
+  worldTimeOfDay: 'morning',
+  jerseyColor: '#06b6d4',
+  bikeColor: '#e2e8f0',
   updatedAt: Date.now(),
 };
 
@@ -26,6 +38,8 @@ class TrainingBikeDatabase extends Dexie {
   workouts!: EntityTable<Workout, 'id'>;
   routes!: EntityTable<Route, 'id'>;
   activities!: EntityTable<ActivityRecord, 'id'>;
+  mapTiles!: EntityTable<OfflineMapTile, 'key'>;
+  trainingPlans!: EntityTable<TrainingPlan, 'id'>;
 
   constructor() {
     super('TrainingBikeOfflineDB');
@@ -35,13 +49,28 @@ class TrainingBikeDatabase extends Dexie {
       routes: 'id, isPreset, createdAt',
       activities: 'id, startedAt, mode',
     });
+    this.version(2).stores({
+      profiles: 'id, updatedAt',
+      workouts: 'id, category, isPreset, updatedAt',
+      routes: 'id, isPreset, createdAt',
+      activities: 'id, startedAt, mode',
+      mapTiles: 'key, layer, z, savedAt',
+    });
+    this.version(3).stores({
+      profiles: 'id, updatedAt',
+      workouts: 'id, category, isPreset, updatedAt',
+      routes: 'id, isPreset, createdAt',
+      activities: 'id, startedAt, mode',
+      mapTiles: 'key, layer, z, savedAt',
+      trainingPlans: 'id, isActive, updatedAt',
+    });
   }
 }
 
 export const db = new TrainingBikeDatabase();
 
 /**
- * Ensure default rider profile, preset workouts, and preset routes exist in IndexedDB.
+ * Ensure default rider profile, all preset workouts, and preset routes exist in IndexedDB.
  * Safe to call on every app startup (idempotent, works 100% offline).
  */
 export async function initializeOfflineDatabase(): Promise<{
@@ -49,6 +78,7 @@ export async function initializeOfflineDatabase(): Promise<{
   workouts: Workout[];
   routes: Route[];
   activities: ActivityRecord[];
+  trainingPlans: TrainingPlan[];
 }> {
   let profile = await db.profiles.get(DEFAULT_RIDER_PROFILE.id);
   if (!profile) {
@@ -57,10 +87,8 @@ export async function initializeOfflineDatabase(): Promise<{
   }
 
   for (const preset of PRESET_WORKOUTS) {
-    const existing = await db.workouts.get(preset.id);
-    if (!existing) {
-      await db.workouts.put(preset);
-    }
+    // Keep preset workouts up-to-date (adds all new book & popular workouts seamlessly)
+    await db.workouts.put(preset);
   }
 
   for (const route of PRESET_ROUTES) {
@@ -70,11 +98,12 @@ export async function initializeOfflineDatabase(): Promise<{
     }
   }
 
-  const [workouts, routes, activities] = await Promise.all([
+  const [workouts, routes, activities, trainingPlans] = await Promise.all([
     db.workouts.orderBy('updatedAt').reverse().toArray(),
     db.routes.orderBy('createdAt').toArray(),
     db.activities.orderBy('startedAt').reverse().toArray(),
+    db.trainingPlans.orderBy('updatedAt').reverse().toArray(),
   ]);
 
-  return { profile, workouts, routes, activities };
+  return { profile, workouts, routes, activities, trainingPlans };
 }

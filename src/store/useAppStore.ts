@@ -2,6 +2,8 @@ import { create } from 'zustand';
 import type {
   ActivityRecord,
   BleDeviceInfo,
+  CameraAngleMode,
+  CockpitViewMode,
   LiveTelemetry,
   PowerSmoothing,
   RideMode,
@@ -11,6 +13,7 @@ import type {
   SensorCapability,
   SensorRole,
   TelemetryPoint,
+  TrainingPlan,
   Workout,
 } from '../types/cycling';
 import { DEFAULT_RIDER_PROFILE, db, initializeOfflineDatabase } from '../db/database';
@@ -22,8 +25,20 @@ import {
   flattenWorkoutBlocks,
   playIntervalCue,
 } from '../core/workout/engine';
+import {
+  appendJunctionToFreeRideRoute,
+  createOfflineFreeRideRoute,
+  performUTurnOnRoute,
+  spliceOnlineDestinationOntoRoute,
+  type FreeRideSessionMeta,
+} from '../core/routes/openMapGraph';
+import {
+  estimateFtpFromTestActivity,
+  generateTrainingPlan,
+  type GeneratePlanInput,
+} from '../core/plans/planEngine';
 
-export type AppTab = 'ride' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
+export type AppTab = 'ride' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
 
 const EMPTY_TELEMETRY: LiveTelemetry = {
   powerInstantW: 0,
@@ -56,6 +71,8 @@ interface AppState {
   workouts: Workout[];
   routes: Route[];
   activities: ActivityRecord[];
+  trainingPlans: TrainingPlan[];
+  activePlanSession: { planId: string; sessionId: string } | null;
 
   // BLE state
   devices: BleDeviceInfo[];
@@ -71,8 +88,12 @@ interface AppState {
   // Ride session state
   rideMode: RideMode;
   rideStatus: 'idle' | 'running' | 'paused';
+  cockpitView: CockpitViewMode;
+  cameraMode: CameraAngleMode;
   selectedWorkoutId: string;
   selectedRouteId: string;
+  freeRideRoute: Route | null;
+  freeRideMeta: FreeRideSessionMeta | null;
   intensityBiasPct: number;
   manualResistancePct: number;
   powerSmoothing: PowerSmoothing;
@@ -104,6 +125,19 @@ interface AppState {
   // Activity actions
   deleteActivity: (id: string) => Promise<void>;
 
+  // Training Plan actions
+  createTrainingPlan: (input: GeneratePlanInput) => Promise<TrainingPlan>;
+  setActiveTrainingPlan: (planId: string) => Promise<void>;
+  deleteTrainingPlan: (planId: string) => Promise<void>;
+  launchPlanSession: (planId: string, sessionId: string) => void;
+  togglePlanSessionCompleted: (planId: string, sessionId: string) => Promise<void>;
+  recordMonthlyFtpCheckpoint: (
+    planId: string,
+    monthNumber: number,
+    newFtpW: number,
+    note?: string,
+  ) => Promise<void>;
+
   // BLE actions
   connectBleDevice: (service: SensorCapability | 'any', acceptAllOverride?: boolean) => Promise<void>;
   cancelBleScan: () => void;
@@ -115,8 +149,14 @@ interface AppState {
 
   // Ride controls
   setRideMode: (mode: RideMode) => void;
+  setCockpitView: (view: CockpitViewMode) => void;
+  setCameraMode: (cam: CameraAngleMode) => void;
   setSelectedWorkoutId: (id: string) => void;
   setSelectedRouteId: (id: string) => void;
+  startFreeRideFromNode: (startNodeId: string, destNodeId?: string) => void;
+  chooseFreeRideJunction: (toNodeId: string) => void;
+  triggerUTurn: () => void;
+  rerouteOnlinePin: (lat: number, lon: number, label?: string) => Promise<void>;
   setPowerSmoothing: (smoothing: PowerSmoothing) => void;
   adjustIntensityBias: (deltaPct: number) => void;
   setManualResistancePct: (pct: number) => void;
@@ -138,6 +178,8 @@ export const useAppStore = create<AppState>((set, get) => ({
   workouts: [],
   routes: [],
   activities: [],
+  trainingPlans: [],
+  activePlanSession: null,
 
   devices: [],
   assignments: {
@@ -155,10 +197,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   simEffortW: 185,
   simCadenceRpm: 88,
 
-  rideMode: 'erg',
+  rideMode: 'sim',
   rideStatus: 'idle',
+  cockpitView: '3d',
+  cameraMode: 'chase',
   selectedWorkoutId: 'preset-sweetspot-2x15',
   selectedRouteId: 'preset-rshs-lembang',
+  freeRideRoute: null,
+  freeRideMeta: null,
   intensityBiasPct: 100,
   manualResistancePct: 30,
   powerSmoothing: '3s',
@@ -170,7 +216,9 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   init: async () => {
     if (get().dbReady) return;
-    const { profile, workouts, routes, activities } = await initializeOfflineDatabase();
+    const { profile, workouts, routes, activities, trainingPlans } = await initializeOfflineDatabase();
+
+    const initialFreeRide = createOfflineFreeRideRoute('rshs', 'lembang');
 
     set({
       dbReady: true,
@@ -178,10 +226,14 @@ export const useAppStore = create<AppState>((set, get) => ({
       workouts,
       routes,
       activities,
+      trainingPlans,
+      cockpitView: profile.cockpitView ?? '3d',
       powerSmoothing: profile.defaultSmoothing,
       selectedWorkoutId: workouts[0]?.id ?? 'preset-sweetspot-2x15',
       selectedRouteId:
         routes.find((r) => r.id === 'preset-rshs-lembang')?.id ?? routes[0]?.id ?? 'preset-rshs-lembang',
+      freeRideRoute: initialFreeRide.route,
+      freeRideMeta: initialFreeRide.meta,
     });
 
     if (typeof window !== 'undefined') {
@@ -307,6 +359,115 @@ export const useAppStore = create<AppState>((set, get) => ({
     get().showToast('Riwayat latihan dihapus.', 'info');
   },
 
+  createTrainingPlan: async (input) => {
+    const existing = await db.trainingPlans.toArray();
+    for (const p of existing) {
+      if (p.isActive) {
+        await db.trainingPlans.put({ ...p, isActive: false });
+      }
+    }
+    const plan = generateTrainingPlan(input);
+    await db.trainingPlans.put(plan);
+    const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
+    set({ trainingPlans });
+    get().showToast(`Training Plan "${plan.name}" berhasil dibuat & disimpan offline!`, 'success');
+    return plan;
+  },
+
+  setActiveTrainingPlan: async (planId) => {
+    const existing = await db.trainingPlans.toArray();
+    for (const p of existing) {
+      await db.trainingPlans.put({ ...p, isActive: p.id === planId, updatedAt: p.id === planId ? Date.now() : p.updatedAt });
+    }
+    const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
+    set({ trainingPlans });
+  },
+
+  deleteTrainingPlan: async (planId) => {
+    await db.trainingPlans.delete(planId);
+    const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
+    set({
+      trainingPlans,
+      activePlanSession:
+        get().activePlanSession?.planId === planId ? null : get().activePlanSession,
+    });
+    get().showToast('Training Plan dihapus.', 'info');
+  },
+
+  launchPlanSession: (planId, sessionId) => {
+    const plan = get().trainingPlans.find((p) => p.id === planId);
+    const session = plan?.weeks.flatMap((w) => w.sessions).find((s) => s.id === sessionId);
+    if (!session) return;
+    set({
+      activePlanSession: { planId, sessionId },
+      selectedWorkoutId: session.workoutId,
+      rideMode: 'erg',
+      activeTab: 'ride',
+      workoutElapsedSec: get().rideStatus === 'idle' ? 0 : get().workoutElapsedSec,
+    });
+    get().showToast(`Sesi Plan siap: ${session.workoutName}`, 'info');
+  },
+
+  togglePlanSessionCompleted: async (planId, sessionId) => {
+    const plan = await db.trainingPlans.get(planId);
+    if (!plan) return;
+    const updated: TrainingPlan = {
+      ...plan,
+      updatedAt: Date.now(),
+      weeks: plan.weeks.map((w) => ({
+        ...w,
+        sessions: w.sessions.map((s) =>
+          s.id === sessionId
+            ? { ...s, completed: !s.completed, completedAt: !s.completed ? Date.now() : undefined }
+            : s,
+        ),
+      })),
+    };
+    await db.trainingPlans.put(updated);
+    const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
+    set({ trainingPlans });
+  },
+
+  recordMonthlyFtpCheckpoint: async (planId, monthNumber, newFtpW, note) => {
+    const safeFtp = Math.max(60, Math.min(600, Math.round(newFtpW)));
+    const plan = await db.trainingPlans.get(planId);
+    if (!plan) return;
+    const todayIso = new Date().toISOString().slice(0, 10);
+    const filtered = plan.ftpHistory.filter((c) => c.monthNumber !== monthNumber);
+    const nextHistory = [
+      ...filtered,
+      {
+        monthNumber,
+        dateIso: todayIso,
+        ftpW: safeFtp,
+        testType: plan.ftpTestType,
+        note: note || `Evaluasi FTP Bulan ${monthNumber}`,
+      },
+    ].sort((a, b) => a.monthNumber - b.monthNumber);
+
+    const updatedPlan: TrainingPlan = {
+      ...plan,
+      currentFtpW: safeFtp,
+      ftpHistory: nextHistory,
+      updatedAt: Date.now(),
+    };
+    await db.trainingPlans.put(updatedPlan);
+
+    const updatedProfile: RiderProfile = {
+      ...get().profile,
+      ftp: safeFtp,
+      updatedAt: Date.now(),
+    };
+    await db.profiles.put(updatedProfile);
+
+    const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
+    set({ trainingPlans, profile: updatedProfile });
+    get().showToast(
+      `FTP Bulan ${monthNumber} diperbarui ke ${safeFtp} W! Target zona latihan otomatis naik.`,
+      'success',
+    );
+  },
+
   setBleAcceptAll: (enabled) => set({ bleAcceptAll: enabled }),
 
   cancelBleScan: () => {
@@ -384,10 +545,14 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRideMode: (mode) => {
     set({ rideMode: mode });
     const state = get();
+    if (mode === 'freeride' && !state.freeRideRoute) {
+      const fr = createOfflineFreeRideRoute('rshs', 'lembang');
+      set({ freeRideRoute: fr.route, freeRideMeta: fr.meta });
+    }
     if (state.rideStatus === 'running') {
       if (mode === 'resistance') {
         void sensorManager.sendResistanceLevel(state.manualResistancePct, { force: true });
-      } else if (mode === 'sim') {
+      } else if (mode === 'sim' || mode === 'freeride') {
         const effGrade = state.telemetry.gradePct * (state.profile.trainerDifficulty / 100);
         void sensorManager.sendSimParameters({ gradePct: effGrade, crr: state.profile.crr }, { force: true });
       } else if (mode === 'erg' && state.telemetry.targetPowerW > 0) {
@@ -396,6 +561,92 @@ export const useAppStore = create<AppState>((set, get) => ({
           powerMatchEnabled: state.profile.powerMatchEnabled,
         });
       }
+    }
+  },
+
+  setCockpitView: (view) => {
+    set({ cockpitView: view });
+    void db.profiles.put({ ...get().profile, cockpitView: view, updatedAt: Date.now() });
+  },
+
+  setCameraMode: (cam) => set({ cameraMode: cam }),
+
+  startFreeRideFromNode: (startNodeId, destNodeId) => {
+    const fr = createOfflineFreeRideRoute(startNodeId, destNodeId);
+    const startElev = fr.route.points[0]?.elevationM ?? 0;
+    set({
+      rideMode: 'freeride',
+      freeRideRoute: fr.route,
+      freeRideMeta: fr.meta,
+      ...(get().rideStatus === 'idle'
+        ? { telemetry: { ...get().telemetry, distanceM: 0, elevationM: startElev } }
+        : {}),
+    });
+    get().showToast(`Free Ride Open Map: ${fr.route.name}`, 'success');
+  },
+
+  chooseFreeRideJunction: (toNodeId) => {
+    const s = get();
+    if (!s.freeRideRoute || !s.freeRideMeta?.currentEndNodeId) return;
+    const extended = appendJunctionToFreeRideRoute(
+      s.freeRideRoute,
+      s.freeRideMeta.currentEndNodeId,
+      toNodeId,
+    );
+    set({
+      freeRideRoute: extended.route,
+      freeRideMeta: extended.meta,
+    });
+    get().showToast(`Arah dipilih: ${extended.meta.activeSegmentName}`, 'info');
+  },
+
+  triggerUTurn: () => {
+    const s = get();
+    const baseRoute =
+      s.rideMode === 'freeride'
+        ? s.freeRideRoute
+        : s.routes.find((r) => r.id === s.selectedRouteId) ?? s.routes[0];
+    if (!baseRoute) return;
+    const reversed = performUTurnOnRoute(baseRoute, s.telemetry.distanceM);
+    set({
+      rideMode: s.rideMode === 'erg' ? 'erg' : 'freeride',
+      freeRideRoute: reversed,
+      freeRideMeta: {
+        currentEndNodeId: null,
+        prevNodeId: null,
+        activeSegmentName: 'U-Turn Return',
+      },
+    });
+    get().showToast('U-Turn! Sepeda berbalik arah 180°.', 'info');
+  },
+
+  rerouteOnlinePin: async (lat, lon, label) => {
+    const s = get();
+    const baseRoute =
+      s.rideMode === 'freeride' && s.freeRideRoute
+        ? s.freeRideRoute
+        : s.routes.find((r) => r.id === s.selectedRouteId) ?? s.routes[0];
+    if (!baseRoute) return;
+    try {
+      const updated = await spliceOnlineDestinationOntoRoute(
+        baseRoute,
+        s.telemetry.distanceM,
+        lat,
+        lon,
+        label,
+      );
+      set({
+        rideMode: s.rideMode === 'erg' ? 'erg' : 'freeride',
+        freeRideRoute: updated,
+        freeRideMeta: {
+          currentEndNodeId: null,
+          prevNodeId: null,
+          activeSegmentName: updated.name,
+        },
+      });
+      get().showToast(`Rute 3D diarahkan ke ${label || 'Pin Open Map'}!`, 'success');
+    } catch (err) {
+      get().showToast(err instanceof Error ? err.message : 'Gagal menyambung rute online.', 'error');
     }
   },
 
@@ -494,7 +745,24 @@ export const useAppStore = create<AppState>((set, get) => ({
       let lat: number | undefined;
       let lon: number | undefined;
 
-      // Determine active control & target grade/power
+      const activeVisualRoute =
+        s.rideMode === 'freeride' && s.freeRideRoute
+          ? s.freeRideRoute
+          : s.routes.find((r) => r.id === s.selectedRouteId) ?? s.routes[0];
+
+      if (activeVisualRoute) {
+        const rs = getRouteStateAtDistance(activeVisualRoute, s.telemetry.distanceM);
+        gradePct = s.rideMode === 'resistance' ? 0 : rs.gradePct;
+        lat = rs.lat;
+        lon = rs.lon;
+        const prevElev = s.telemetry.elevationM;
+        elevationM = rs.elevationM;
+        if (elevationM > prevElev && s.telemetry.elapsedSec > 0) {
+          elevationGainM += elevationM - prevElev;
+        }
+      }
+
+      // Determine active trainer control
       if (s.rideMode === 'erg') {
         const workout = s.workouts.find((w) => w.id === s.selectedWorkoutId);
         if (workout) {
@@ -537,40 +805,27 @@ export const useAppStore = create<AppState>((set, get) => ({
               lastCueKey = finishCueId;
               playIntervalCue('finish');
             }
-            // Gently release ERG to flat road once structured workout finishes
             void sensorManager.sendSimParameters({ gradePct: 0, crr: s.profile.crr });
           }
         }
-      } else if (s.rideMode === 'sim') {
-        const route = s.routes.find((r) => r.id === s.selectedRouteId);
-        if (route) {
-          const routeState = getRouteStateAtDistance(route, s.telemetry.distanceM);
-          gradePct = routeState.gradePct;
-          lat = routeState.lat;
-          lon = routeState.lon;
-          const prevElev = s.telemetry.elevationM;
-          elevationM = routeState.elevationM;
-          if (elevationM > prevElev && s.telemetry.elapsedSec > 0) {
-            elevationGainM += elevationM - prevElev;
-          }
-          const scaledGrade = gradePct * (s.profile.trainerDifficulty / 100);
-          void sensorManager.sendSimParameters({
-            gradePct: scaledGrade,
-            crr: s.profile.crr,
-            cw: Number((0.5 * 1.225 * s.profile.cda * 2.5).toFixed(2)),
-          });
-        }
+      } else if (s.rideMode === 'sim' || s.rideMode === 'freeride') {
+        const scaledGrade = gradePct * (s.profile.trainerDifficulty / 100);
+        void sensorManager.sendSimParameters({
+          gradePct: scaledGrade,
+          crr: s.profile.crr,
+          cw: Number((0.5 * 1.225 * s.profile.cda * 2.5).toFixed(2)),
+        });
       } else {
         // Manual Resistance mode
         void sensorManager.sendResistanceLevel(s.manualResistancePct);
       }
 
-      // Compute virtual speed from cycling physics (or use direct wheel speed sensor if assigned & non-mock)
+      // Compute virtual speed from cycling physics
       const speedKmh = stepVirtualSpeedKmh(
         s.telemetry.speedKmh,
         {
           powerW,
-          gradePct: s.rideMode === 'sim' ? gradePct : 0,
+          gradePct: s.rideMode === 'sim' || s.rideMode === 'freeride' ? gradePct : 0,
           riderWeightKg: s.profile.weightKg,
           bikeWeightKg: s.profile.bikeWeightKg,
           cda: s.profile.cda,
@@ -651,9 +906,11 @@ export const useAppStore = create<AppState>((set, get) => ({
     const defaultTitle =
       state.rideMode === 'erg' && workout
         ? `ERG: ${workout.name}`
-        : state.rideMode === 'sim' && route
-          ? `SIM: ${route.name}`
-          : 'Manual Resistance Ride';
+        : state.rideMode === 'freeride' && state.freeRideRoute
+          ? state.freeRideRoute.name
+          : state.rideMode === 'sim' && route
+            ? `SIM: ${route.name}`
+            : 'Manual Resistance Ride';
 
     const summary = summarizeActivity(state.recordedPoints, state.profile.ftp, state.profile.maxHr);
     const record: ActivityRecord = {
@@ -674,6 +931,71 @@ export const useAppStore = create<AppState>((set, get) => ({
     await db.activities.put(record);
     const activities = await db.activities.orderBy('startedAt').reverse().toArray();
 
+    let planToastMsg: string | null = null;
+    if (state.activePlanSession) {
+      const { planId, sessionId } = state.activePlanSession;
+      const plan = await db.trainingPlans.get(planId);
+      if (plan) {
+        const targetSess = plan.weeks.flatMap((w) => w.sessions).find((s) => s.id === sessionId);
+        let autoFtpW: number | undefined;
+
+        if (targetSess?.role === 'ftp_test') {
+          const est = estimateFtpFromTestActivity(state.recordedPoints, plan.ftpTestType);
+          if (est >= 60) {
+            autoFtpW = est;
+          }
+        }
+
+        const updatedPlan: TrainingPlan = {
+          ...plan,
+          currentFtpW: autoFtpW ?? plan.currentFtpW,
+          updatedAt: Date.now(),
+          weeks: plan.weeks.map((w) => ({
+            ...w,
+            sessions: w.sessions.map((s) =>
+              s.id === sessionId
+                ? {
+                    ...s,
+                    completed: true,
+                    completedAt: Date.now(),
+                    activityId: record.id,
+                    recordedFtpW: autoFtpW,
+                  }
+                : s,
+            ),
+          })),
+          ftpHistory:
+            autoFtpW && targetSess
+              ? [
+                  ...plan.ftpHistory.filter((c) => c.monthNumber !== targetSess.monthNumber),
+                  {
+                    monthNumber: targetSess.monthNumber,
+                    dateIso: new Date().toISOString().slice(0, 10),
+                    ftpW: autoFtpW,
+                    testType: plan.ftpTestType,
+                    note: `Auto-evaluasi dari ${targetSess.workoutName}`,
+                  },
+                ].sort((a, b) => a.monthNumber - b.monthNumber)
+              : plan.ftpHistory,
+        };
+        await db.trainingPlans.put(updatedPlan);
+
+        if (autoFtpW && targetSess) {
+          const updatedProfile: RiderProfile = {
+            ...state.profile,
+            ftp: autoFtpW,
+            updatedAt: Date.now(),
+          };
+          await db.profiles.put(updatedProfile);
+          set({ profile: updatedProfile });
+          planToastMsg = `Tes FTP Bulan ${targetSess.monthNumber} selesai! FTP baru: ${autoFtpW} W (zona latihan otomatis disesuaikan).`;
+        }
+
+        const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
+        set({ trainingPlans });
+      }
+    }
+
     set({
       rideStatus: 'idle',
       startedAt: null,
@@ -681,11 +1003,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       recordedPoints: [],
       telemetry: { ...EMPTY_TELEMETRY },
       activities,
+      activePlanSession: null,
       lastSavedActivityId: record.id,
       activeTab: 'history',
     });
 
-    get().showToast(`Aktivitas "${record.title}" disimpan offline!`, 'success');
+    get().showToast(planToastMsg ?? `Aktivitas "${record.title}" disimpan offline!`, 'success');
     return record;
   },
 

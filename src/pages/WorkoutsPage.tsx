@@ -2,33 +2,58 @@ import { useRef, useState } from 'react';
 import {
   ArrowDown,
   ArrowUp,
+  BookOpen,
   Copy,
   Download,
   Edit3,
   Play,
   Plus,
   Save,
+  Search,
+  Sparkles,
   Trash2,
   Upload,
   X,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
-import type { PowerTargetUnit, Workout, WorkoutBlock, WorkoutBlockType } from '../types/cycling';
+import type {
+  PowerTargetUnit,
+  Workout,
+  WorkoutBlock,
+  WorkoutBlockType,
+  WorkoutCategory,
+  WorkoutSource,
+} from '../types/cycling';
 import { estimateWorkoutMetrics } from '../core/workout/engine';
 import { formatDuration } from '../core/analytics';
 import { parseZwoToWorkout, workoutToZwo } from '../core/workout/zwo';
 import { WorkoutChart } from '../components/WorkoutChart';
 
-const CATEGORY_OPTIONS: Array<{ id: Workout['category'] | 'all'; label: string }> = [
-  { id: 'all', label: 'Semua' },
+const SOURCE_OPTIONS: Array<{ id: WorkoutSource | 'all'; label: string }> = [
+  { id: 'all', label: 'Semua Sumber' },
+  { id: 'book_emily_furia', label: 'Buku Emily Furia' },
+  { id: 'popular_classic', label: 'Populer / Klasik' },
+  { id: 'core', label: 'Core' },
   { id: 'custom', label: 'Custom Saya' },
-  { id: 'recovery', label: 'Recovery' },
-  { id: 'endurance', label: 'Endurance' },
-  { id: 'tempo', label: 'Tempo' },
+];
+
+const CATEGORY_OPTIONS: Array<{ id: WorkoutCategory | 'all'; label: string }> = [
+  { id: 'all', label: 'Semua Kategori' },
+  { id: 'climbing', label: 'Climbing' },
+  { id: 'timetrial', label: 'Time Trial' },
+  { id: 'race', label: 'Road Race' },
+  { id: 'gravel', label: 'Gravel' },
   { id: 'sweetspot', label: 'Sweet Spot' },
   { id: 'threshold', label: 'Threshold' },
   { id: 'vo2max', label: 'VO2 Max' },
-  { id: 'test', label: 'FTP Test' },
+  { id: 'anaerobic', label: 'Anaerobic' },
+  { id: 'endurance', label: 'Endurance' },
+  { id: 'tempo', label: 'Tempo' },
+  { id: 'weightloss', label: 'Fat Burn / EPOC' },
+  { id: 'drills', label: 'Cadence Drills' },
+  { id: 'test', label: 'FTP Tests' },
+  { id: 'recovery', label: 'Recovery' },
+  { id: 'custom', label: 'Custom' },
 ];
 
 function createEmptyBlock(type: WorkoutBlockType): WorkoutBlock {
@@ -76,13 +101,25 @@ export function WorkoutsPage() {
   const selectWorkoutAndRide = useAppStore((s) => s.selectWorkoutAndRide);
   const showToast = useAppStore((s) => s.showToast);
 
-  const [categoryFilter, setCategoryFilter] = useState<Workout['category'] | 'all'>('all');
+  const [categoryFilter, setCategoryFilter] = useState<WorkoutCategory | 'all'>('all');
+  const [sourceFilter, setSourceFilter] = useState<WorkoutSource | 'all'>('all');
+  const [searchQuery, setSearchQuery] = useState('');
   const [editing, setEditing] = useState<Workout | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const filtered = workouts.filter((w) =>
-    categoryFilter === 'all' ? true : w.category === categoryFilter,
-  );
+  const filtered = workouts.filter((w) => {
+    const matchCat = categoryFilter === 'all' || w.category === categoryFilter;
+    const effectiveSource: WorkoutSource = w.source ?? (w.isPreset ? 'core' : 'custom');
+    const matchSrc = sourceFilter === 'all' || effectiveSource === sourceFilter;
+    const q = searchQuery.trim().toLowerCase();
+    const matchSearch =
+      !q ||
+      w.name.toLowerCase().includes(q) ||
+      w.description.toLowerCase().includes(q) ||
+      (w.author?.toLowerCase().includes(q) ?? false) ||
+      (w.sourceDetail?.toLowerCase().includes(q) ?? false);
+    return matchCat && matchSrc && matchSearch;
+  });
 
   const startNewWorkout = () => {
     const now = Date.now();
@@ -625,13 +662,45 @@ export function WorkoutsPage() {
         </div>
       </div>
 
+      {/* Source Tabs + Search */}
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-3">
+        <div className="flex flex-wrap gap-1.5">
+          {SOURCE_OPTIONS.map((src) => (
+            <button
+              key={src.id}
+              onClick={() => setSourceFilter(src.id)}
+              className={`px-3 py-1.5 rounded-xl text-xs font-semibold border transition-colors cursor-pointer inline-flex items-center gap-1.5 ${
+                sourceFilter === src.id
+                  ? 'bg-indigo-500/20 border-indigo-400/50 text-indigo-200'
+                  : 'bg-[#0e1628] border-slate-800 text-slate-400 hover:text-slate-200'
+              }`}
+            >
+              {src.id === 'book_emily_furia' && <BookOpen className="w-3.5 h-3.5 text-amber-400" />}
+              {src.id === 'popular_classic' && <Sparkles className="w-3.5 h-3.5 text-cyan-400" />}
+              {src.label}
+            </button>
+          ))}
+        </div>
+
+        <div className="relative md:w-64">
+          <Search className="w-3.5 h-3.5 text-slate-500 absolute left-3 top-1/2 -translate-y-1/2" />
+          <input
+            type="text"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder={`Cari di ${workouts.length} workout...`}
+            className="w-full pl-8 pr-3 py-1.5 rounded-xl bg-slate-900 border border-slate-800 text-xs text-white focus:outline-none focus:border-cyan-500"
+          />
+        </div>
+      </div>
+
       {/* Category Filter Pills */}
-      <div className="flex flex-wrap gap-2">
+      <div className="flex flex-wrap gap-1.5">
         {CATEGORY_OPTIONS.map((cat) => (
           <button
             key={cat.id}
             onClick={() => setCategoryFilter(cat.id)}
-            className={`px-3 py-1.5 rounded-full text-xs font-medium border transition-colors cursor-pointer ${
+            className={`px-2.5 py-1 rounded-full text-[11px] font-medium border transition-colors cursor-pointer ${
               categoryFilter === cat.id
                 ? 'bg-cyan-500/20 border-cyan-500/40 text-cyan-300'
                 : 'bg-slate-900 border-slate-800 text-slate-400 hover:text-slate-200'
@@ -654,10 +723,20 @@ export function WorkoutsPage() {
               <div className="space-y-3">
                 <div className="flex items-start justify-between gap-2">
                   <div>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-1.5">
                       <span className="px-2 py-0.5 text-[10px] font-semibold uppercase rounded bg-slate-800 text-cyan-300">
                         {w.category}
                       </span>
+                      {w.source === 'book_emily_furia' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-amber-500/15 text-amber-300 border border-amber-500/25">
+                          <BookOpen className="w-2.5 h-2.5" /> Big Book of Bicycling
+                        </span>
+                      )}
+                      {w.source === 'popular_classic' && (
+                        <span className="inline-flex items-center gap-1 px-2 py-0.5 text-[10px] font-semibold rounded bg-indigo-500/15 text-indigo-300">
+                          <Sparkles className="w-2.5 h-2.5" /> Populer
+                        </span>
+                      )}
                       {!w.isPreset && (
                         <span className="px-2 py-0.5 text-[10px] font-semibold uppercase rounded bg-emerald-500/15 text-emerald-300">
                           Custom
@@ -665,6 +744,9 @@ export function WorkoutsPage() {
                       )}
                     </div>
                     <h3 className="font-semibold text-white text-base mt-1.5">{w.name}</h3>
+                    {w.sourceDetail && (
+                      <div className="text-[10px] text-slate-500 mt-0.5">{w.sourceDetail}</div>
+                    )}
                   </div>
                 </div>
 

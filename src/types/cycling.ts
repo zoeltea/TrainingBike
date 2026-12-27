@@ -1,6 +1,11 @@
-export type RideMode = 'erg' | 'sim' | 'resistance';
+export type RideMode = 'erg' | 'sim' | 'freeride' | 'resistance';
 
 export type PowerSmoothing = '1s' | '3s' | '10s';
+
+export type CockpitViewMode = '3d' | 'classic';
+export type GraphicsQuality = 'low' | 'medium' | 'high';
+export type WorldTimeOfDay = 'morning' | 'sunset' | 'night';
+export type CameraAngleMode = 'chase' | 'aero' | 'side' | 'pov';
 
 export type SensorRole = 'power' | 'cadence' | 'speed' | 'heartRate' | 'controllable';
 
@@ -21,7 +26,22 @@ export interface RiderProfile {
   trainerDifficulty: number; // 0..100 (%)
   audioCuesEnabled: boolean;
   powerMatchEnabled: boolean;
+  cockpitView?: CockpitViewMode;
+  graphicsQuality?: GraphicsQuality;
+  worldTimeOfDay?: WorldTimeOfDay;
+  jerseyColor?: string;
+  bikeColor?: string;
   updatedAt: number;
+}
+
+export interface OfflineMapTile {
+  key: string; // e.g. "roadmap/15/26174/16998"
+  layer: 'roadmap' | 'hybrid';
+  z: number;
+  x: number;
+  y: number;
+  blob: Blob;
+  savedAt: number;
 }
 
 export interface ZoneDefinition {
@@ -64,14 +84,99 @@ export interface WorkoutBlock {
   cueText?: string;
 }
 
+export type WorkoutCategory =
+  | 'recovery'
+  | 'endurance'
+  | 'tempo'
+  | 'sweetspot'
+  | 'threshold'
+  | 'vo2max'
+  | 'anaerobic'
+  | 'climbing'
+  | 'timetrial'
+  | 'race'
+  | 'gravel'
+  | 'drills'
+  | 'weightloss'
+  | 'test'
+  | 'custom';
+
+export type WorkoutSource = 'book_emily_furia' | 'popular_classic' | 'core' | 'custom';
+
 export interface Workout {
   id: string;
   name: string;
   description: string;
-  category: 'recovery' | 'endurance' | 'tempo' | 'sweetspot' | 'threshold' | 'vo2max' | 'test' | 'custom';
+  category: WorkoutCategory;
+  source?: WorkoutSource;
+  sourceDetail?: string;
+  tags?: string[];
   isPreset: boolean;
   author: string;
   blocks: WorkoutBlock[];
+  createdAt: number;
+  updatedAt: number;
+}
+
+export type PlanFocus =
+  | 'climbing'
+  | 'timetrial'
+  | 'roadrace'
+  | 'gravel'
+  | 'ftp_increase'
+  | 'target_watt'
+  | 'polarized'
+  | 'weight_loss';
+
+export type FtpTestType = 'ramp' | 'ftp20' | 'ftp8';
+
+export interface PlanSession {
+  id: string;
+  weekNumber: number; // 1..24
+  monthNumber: number; // 1..6
+  dayOfWeek: number; // 1=Mon .. 7=Sun
+  scheduledDateIso: string; // YYYY-MM-DD
+  workoutId: string;
+  workoutName: string;
+  role: 'key' | 'endurance' | 'recovery' | 'ftp_test';
+  notes?: string;
+  completed: boolean;
+  completedAt?: number;
+  activityId?: string;
+  recordedFtpW?: number;
+}
+
+export interface PlanWeek {
+  weekNumber: number;
+  monthNumber: number;
+  phase: 'Base' | 'Build' | 'Peak' | 'Recovery & FTP Test';
+  isRecoveryWeek: boolean;
+  targetFtpMilestoneW: number;
+  sessions: PlanSession[];
+}
+
+export interface FtpCheckpoint {
+  monthNumber: number; // 0 = baseline, 1..6 = end of month test
+  dateIso: string;
+  ftpW: number;
+  testType: FtpTestType | 'baseline' | 'manual';
+  note?: string;
+}
+
+export interface TrainingPlan {
+  id: string;
+  name: string;
+  focus: PlanFocus;
+  durationMonths: number; // 1..6
+  daysPerWeek: number; // 3..6
+  ftpTestType: FtpTestType;
+  startDateIso: string;
+  startFtpW: number;
+  targetFtpW: number;
+  currentFtpW: number;
+  isActive: boolean;
+  weeks: PlanWeek[];
+  ftpHistory: FtpCheckpoint[];
   createdAt: number;
   updatedAt: number;
 }

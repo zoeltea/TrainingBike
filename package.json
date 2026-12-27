@@ -1,7 +1,7 @@
 {
   "name": "training-bike",
   "private": true,
-  "version": "1.0.3",
+  "version": "1.2.0",
   "description": "Offline-first cross-platform indoor cycling app with BLE FTMS/CPS/CSC/HRS, ERG & SIM modes, and Custom Workout Builder",
   "type": "module",
   "main": "electron/main.cjs",
@@ -60,12 +60,14 @@
     "lucide-react": "^0.511.0",
     "react": "^19.1.0",
     "react-dom": "^19.1.0",
+    "three": "^0.188.0",
     "zustand": "^5.0.5"
   },
   "devDependencies": {
     "@tailwindcss/vite": "^4.1.7",
     "@types/react": "^19.1.5",
     "@types/react-dom": "^19.1.5",
+    "@types/three": "^0.188.0",
     "@types/web-bluetooth": "^0.0.21",
     "@vitejs/plugin-react": "^4.5.0",
     "electron": "^45.8.2",

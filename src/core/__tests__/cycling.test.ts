@@ -27,6 +27,26 @@ import { PRESET_ROUTES } from '../routes/presets';
 import { exportActivityToTcx } from '../export/tcx';
 import { computeFitCrc, exportActivityToFit } from '../export/fit';
 import { SensorManager } from '../ble/sensorManager';
+import { getGradientTheme, interpolateGradientHex } from '../world3d/gradientTheme';
+import {
+  buildRoad3DPoints,
+  sampleRoadFrameAtDistance,
+  shouldRideOutOfSaddle,
+  solveCyclistLegIK2D,
+} from '../world3d/kinematics';
+import {
+  appendJunctionToFreeRideRoute,
+  createOfflineFreeRideRoute,
+  getOutgoingJunctionChoices,
+  performUTurnOnRoute,
+} from '../routes/openMapGraph';
+import { exportRoutesToTbMap, parseTbMapFile } from '../routes/offlineMapPack';
+import {
+  PLAN_FOCUS_LIST,
+  estimateFtpFromTestActivity,
+  generateTrainingPlan,
+  getPlanCompletionStats,
+} from '../plans/planEngine';
 import type { ActivityRecord } from '../../types/cycling';
 
 describe('BLE GATT Parsers & FTMS Encoders', () => {
@@ -236,7 +256,7 @@ describe('Workout Engine, ZWO Roundtrip & Analytics', () => {
   });
 
   it('round-trips Workout -> .ZWO XML -> Workout accurately', () => {
-    const src = PRESET_WORKOUTS[2]; // Sweet Spot 2x15m
+    const src = PRESET_WORKOUTS.find((w) => w.id === 'preset-sweetspot-2x15')!; // Sweet Spot 2x15m
     const xml = workoutToZwo(src, 220);
     expect(xml).toContain('<IntervalsT');
     const parsed = parseZwoToWorkout(xml);
@@ -325,5 +345,150 @@ describe('SensorManager & Virtual Trainer Simulator Integration', () => {
     await manager.disconnect(dev.id);
     expect(manager.getSnapshot().devices.length).toBe(0);
     expect(manager.getSnapshot().assignments.controllable).toBeNull();
+  });
+});
+
+describe('3D World Kinematics, Gradient Colors, Free Ride Open Map & Offline Map Pack', () => {
+  it('preserves exact thigh and shin bone lengths across 360-degree crank rotation (2-bone IK)', () => {
+    const hip = { x: -0.24, y: 0.99 };
+    const bb = { x: -0.05, y: 0.31 };
+    const crankLen = 0.172;
+    const thigh = 0.43;
+    const shin = 0.42;
+
+    for (let deg = 0; deg < 360; deg += 30) {
+      const rad = (deg * Math.PI) / 180;
+      const foot = {
+        x: bb.x + Math.cos(rad) * crankLen,
+        y: bb.y - Math.sin(rad) * crankLen + 0.04,
+      };
+      const { knee, footClamped } = solveCyclistLegIK2D(hip, foot, thigh, shin);
+      const dThigh = Math.hypot(knee.x - hip.x, knee.y - hip.y);
+      const dShin = Math.hypot(footClamped.x - knee.x, footClamped.y - knee.y);
+      expect(dThigh).toBeCloseTo(thigh, 2);
+      expect(dShin).toBeCloseTo(shin, 2);
+      // Knee must bend forward (+x)
+      expect(knee.x).toBeGreaterThan(hip.x);
+    }
+
+    expect(shouldRideOutOfSaddle(8.5, 220, 220, 72)).toBe(true);
+    expect(shouldRideOutOfSaddle(1.0, 160, 220, 88)).toBe(false);
+  });
+
+  it('builds orthonormal 3D road frames and 6-level gradient colors for RSHS -> Lembang', () => {
+    const rshs = PRESET_ROUTES.find((r) => r.id === 'preset-rshs-lembang')!;
+    const road3d = buildRoad3DPoints(rshs, 1.25);
+    expect(road3d.length).toBe(rshs.points.length);
+
+    const frame = sampleRoadFrameAtDistance(road3d, 3500, false);
+    const dotTR =
+      frame.tangent.x * frame.right.x +
+      frame.tangent.y * frame.right.y +
+      frame.tangent.z * frame.right.z;
+    const dotTU =
+      frame.tangent.x * frame.up.x +
+      frame.tangent.y * frame.up.y +
+      frame.tangent.z * frame.up.z;
+    expect(Math.abs(dotTR)).toBeLessThan(0.01);
+    expect(Math.abs(dotTU)).toBeLessThan(0.01);
+    expect(frame.up.y).toBeGreaterThan(0.8);
+
+    expect(getGradientTheme(-3).label).toBe('Turunan');
+    expect(getGradientTheme(0.5).label).toBe('Datar');
+    expect(getGradientTheme(3.5).label).toBe('Tanjakan Ringan');
+    expect(getGradientTheme(6.5).label).toBe('Tanjakan Menengah');
+    expect(getGradientTheme(9.5).label).toBe('Tanjakan Curam');
+    expect(getGradientTheme(12.5).label).toBe('Tanjakan Ekstrem');
+    expect(interpolateGradientHex(9.5)).toBe(0xef4444);
+  });
+
+  it('routes offline Bandung North Free Ride graph, junction turns, U-Turn, and .tbmap roundtrip', () => {
+    const { route, meta } = createOfflineFreeRideRoute('rshs', 'setiabudi');
+    expect(route.totalDistanceM).toBeGreaterThan(2500);
+    expect(meta.currentEndNodeId).toBe('setiabudi');
+
+    const choices = getOutgoingJunctionChoices('setiabudi', meta.prevNodeId, 0);
+    expect(choices.length).toBeGreaterThanOrEqual(2); // Ledeng and Ciumbuleuit
+
+    const extended = appendJunctionToFreeRideRoute(route, 'setiabudi', choices[0].toNodeId);
+    expect(extended.route.totalDistanceM).toBeGreaterThan(route.totalDistanceM);
+
+    const uturn = performUTurnOnRoute(route, 1500);
+    expect(uturn.totalDistanceM).toBeGreaterThan(2800);
+
+    // Offline .tbmap export/import roundtrip
+    const rawPack = exportRoutesToTbMap([route]);
+    const imported = parseTbMapFile(rawPack);
+    expect(imported.length).toBe(1);
+    expect(imported[0].name).toBe(route.name);
+  });
+});
+
+describe('Training Plan Engine (1-6 Months, Monthly FTP Test) & Expanded 28-Workout Library', () => {
+  it('contains 25+ curated workouts including Emily Furia book protocols and popular classics', () => {
+    expect(PRESET_WORKOUTS.length).toBeGreaterThanOrEqual(25);
+    const bookWorkouts = PRESET_WORKOUTS.filter((w) => w.source === 'book_emily_furia');
+    const popularWorkouts = PRESET_WORKOUTS.filter((w) => w.source === 'popular_classic');
+    expect(bookWorkouts.length).toBeGreaterThanOrEqual(10);
+    expect(popularWorkouts.length).toBeGreaterThanOrEqual(8);
+
+    // Every single preset workout must have valid duration & positive estimated TSS
+    for (const w of PRESET_WORKOUTS) {
+      const est = estimateWorkoutMetrics(w, 220);
+      expect(est.totalDurationSec).toBeGreaterThanOrEqual(1200);
+      expect(est.estimatedTSS).toBeGreaterThan(10);
+    }
+  });
+
+  it('generates 1-to-6 month plans for all 8 focuses with mandatory monthly FTP tests at Week 4', () => {
+    for (const focusMeta of PLAN_FOCUS_LIST) {
+      const plan = generateTrainingPlan({
+        focus: focusMeta.id,
+        durationMonths: 6,
+        daysPerWeek: 4,
+        ftpTestType: 'ramp',
+        startDateIso: '2026-01-05',
+        currentFtpW: 200,
+        targetFtpW: 250,
+      });
+
+      expect(plan.weeks.length).toBe(24);
+      expect(plan.targetFtpW).toBe(250);
+
+      // Every 4th week (4, 8, 12, 16, 20, 24) MUST be recovery week with exactly 1 FTP test session
+      for (let m = 1; m <= 6; m++) {
+        const w4 = plan.weeks[m * 4 - 1];
+        expect(w4.isRecoveryWeek).toBe(true);
+        const ftpTests = w4.sessions.filter((s) => s.role === 'ftp_test');
+        expect(ftpTests.length).toBe(1);
+        expect(w4.targetFtpMilestoneW).toBeGreaterThan(200);
+      }
+
+      const stats = getPlanCompletionStats(plan);
+      expect(stats.totalCount).toBe(24 * 4);
+      expect(stats.nextSession).not.toBeNull();
+    }
+  });
+
+  it('estimates new FTP accurately from Ramp, 20-Min, and 8-Min test telemetry', () => {
+    const makePts = (len: number, powerW: number) =>
+      Array.from({ length: len }, (_, i) => ({
+        timestamp: 1735000000000 + i * 1000,
+        elapsedSec: i + 1,
+        powerW,
+        cadenceRpm: 90,
+        heartRateBpm: 170,
+        speedKmh: 35,
+        distanceM: i * 10,
+        elevationM: 750,
+        gradePct: 0,
+      }));
+
+    // Ramp: best 1-min 320W -> 75% = 240W
+    expect(estimateFtpFromTestActivity(makePts(180, 320), 'ramp')).toBe(240);
+    // 20-Min: 260W avg -> 95% = 247W
+    expect(estimateFtpFromTestActivity(makePts(1200, 260), 'ftp20')).toBe(247);
+    // 8-Min CTS: 280W avg -> 90% = 252W
+    expect(estimateFtpFromTestActivity(makePts(480, 280), 'ftp8')).toBe(252);
   });
 });
