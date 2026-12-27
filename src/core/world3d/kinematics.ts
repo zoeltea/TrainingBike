@@ -269,3 +269,36 @@ export function sampleRoadFrameAtDistance(
     elevationM: Number((p0.elevationM + (p1.elevationM - p0.elevationM) * t).toFixed(1)),
   };
 }
+
+export interface RightHandedBasis3D {
+  /** Local +X axis mapped to world LEFT (-frame.right), ensuring det === +1 */
+  xAxis: Vec3;
+  /** Local +Y axis mapped to world UP (+frame.up) */
+  yAxis: Vec3;
+  /** Local +Z axis mapped to world FORWARD (+frame.tangent) */
+  zAxis: Vec3;
+  /** Exact 3x3 determinant (must be +1.0 for pure rotation without reflection) */
+  determinant: number;
+}
+
+/**
+ * Construct a strictly right-handed (det = +1) orthonormal rotation basis
+ * that aligns local +Z with road forward (+tangent) and local +Y with road normal (+up).
+ * Using local +X = -right (rider's left) guarantees xAxis × yAxis = +zAxis so
+ * Three.js Quaternion.setFromRotationMatrix never flips 180° backwards!
+ */
+export function computeRightHandedForwardBasis(frame: RoadFrame3D): RightHandedBasis3D {
+  const xAxis: Vec3 = {
+    x: -frame.right.x,
+    y: -frame.right.y,
+    z: -frame.right.z,
+  };
+  const yAxis: Vec3 = { ...frame.up };
+  const zAxis: Vec3 = { ...frame.tangent };
+
+  // det([xAxis, yAxis, zAxis]) = (xAxis × yAxis) · zAxis
+  const cx = cross3(xAxis, yAxis);
+  const determinant = cx.x * zAxis.x + cx.y * zAxis.y + cx.z * zAxis.z;
+
+  return { xAxis, yAxis, zAxis, determinant };
+}

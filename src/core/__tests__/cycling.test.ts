@@ -28,8 +28,10 @@ import { exportActivityToTcx } from '../export/tcx';
 import { computeFitCrc, exportActivityToFit } from '../export/fit';
 import { SensorManager } from '../ble/sensorManager';
 import { getGradientTheme, interpolateGradientHex } from '../world3d/gradientTheme';
+import * as THREE from 'three';
 import {
   buildRoad3DPoints,
+  computeRightHandedForwardBasis,
   sampleRoadFrameAtDistance,
   shouldRideOutOfSaddle,
   solveCyclistLegIK2D,
@@ -402,6 +404,61 @@ describe('3D World Kinematics, Gradient Colors, Free Ride Open Map & Offline Map
     expect(interpolateGradientHex(9.5)).toBe(0xef4444);
   });
 
+  it('produces strictly right-handed (det=+1) quaternion aligning local +Z FORWARD with road +tangent in all headings', () => {
+    const headings: Array<{ x: number; y: number; z: number }> = [
+      { x: 0, y: 0, z: -1 }, // North (RSHS -> Lembang initial direction!)
+      { x: 1, y: 0, z: 0 }, // East
+      { x: 0, y: 0, z: 1 }, // South
+      { x: -1, y: 0, z: 0 }, // West
+      { x: 0.3, y: 0.12, z: -0.946 }, // Steep curved uphill North-East
+    ];
+
+    const m = new THREE.Matrix4();
+    const q = new THREE.Quaternion();
+
+    for (const rawT of headings) {
+      const tLen = Math.hypot(rawT.x, rawT.y, rawT.z);
+      const tangent = { x: rawT.x / tLen, y: rawT.y / tLen, z: rawT.z / tLen };
+      const rightRaw = { x: -tangent.z, y: 0, z: tangent.x };
+      const rLen = Math.hypot(rightRaw.x, rightRaw.y, rightRaw.z);
+      const right = { x: rightRaw.x / rLen, y: 0, z: rightRaw.z / rLen };
+      const up = {
+        x: right.y * tangent.z - right.z * tangent.y,
+        y: right.z * tangent.x - right.x * tangent.z,
+        z: right.x * tangent.y - right.y * tangent.x,
+      };
+
+      const basis = computeRightHandedForwardBasis({
+        position: { x: 0, y: 0, z: 0 },
+        tangent,
+        right,
+        up,
+        gradePct: 6,
+        elevationM: 900,
+      });
+
+      // Determinant MUST be +1.0 (not -1.0 reflection!)
+      expect(basis.determinant).toBeCloseTo(1, 5);
+
+      m.makeBasis(
+        new THREE.Vector3(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z),
+        new THREE.Vector3(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z),
+        new THREE.Vector3(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z),
+      );
+      q.setFromRotationMatrix(m);
+
+      // Local forward (+Z) MUST transform to world +tangent (facing destination, NOT backwards!)
+      const worldFwd = new THREE.Vector3(0, 0, 1).applyQuaternion(q);
+      const dotFwd = worldFwd.x * tangent.x + worldFwd.y * tangent.y + worldFwd.z * tangent.z;
+      expect(dotFwd).toBeCloseTo(1, 4);
+
+      // Local up (+Y) MUST transform to world +up
+      const worldUp = new THREE.Vector3(0, 1, 0).applyQuaternion(q);
+      const dotUp = worldUp.x * up.x + worldUp.y * up.y + worldUp.z * up.z;
+      expect(dotUp).toBeCloseTo(1, 4);
+    }
+  });
+
   it('routes offline Bandung North Free Ride graph, junction turns, U-Turn, and .tbmap roundtrip', () => {
     const { route, meta } = createOfflineFreeRideRoute('rshs', 'setiabudi');
     expect(route.totalDistanceM).toBeGreaterThan(2500);
@@ -490,5 +547,55 @@ describe('Training Plan Engine (1-6 Months, Monthly FTP Test) & Expanded 28-Work
     expect(estimateFtpFromTestActivity(makePts(1200, 260), 'ftp20')).toBe(247);
     // 8-Min CTS: 280W avg -> 90% = 252W
     expect(estimateFtpFromTestActivity(makePts(480, 280), 'ftp8')).toBe(252);
+  });
+
+  it('generates exact PDF page 170 Climbing Plan (Beginner & Advanced) with Climb Repeats, MT Intervals, Steady State & monthly FTP tests', () => {
+    const begPlan = generateTrainingPlan({
+      focus: 'climbing',
+      level: 'beginner',
+      durationMonths: 3,
+      daysPerWeek: 5,
+      ftpTestType: 'ramp',
+      startDateIso: '2026-01-05',
+      currentFtpW: 200,
+      targetFtpW: 225,
+    });
+
+    expect(begPlan.weeks.length).toBe(12);
+    // Week 1 Tue: Climb Repeats 2x8m, Thu: Tempo + MT Intervals (50-60 RPM), Sat: Steady State on a climb
+    const w1Tue = begPlan.weeks[0].sessions.find((s) => s.dayOfWeek === 2)!;
+    const w1Wed = begPlan.weeks[0].sessions.find((s) => s.dayOfWeek === 3)!;
+    const w1Thu = begPlan.weeks[0].sessions.find((s) => s.dayOfWeek === 4)!;
+    const w1Sat = begPlan.weeks[0].sessions.find((s) => s.dayOfWeek === 6)!;
+    expect(w1Tue.workoutId).toBe('book-p170-climb-repeats-2x8');
+    expect(w1Tue.notes).toContain('2x8m Climb Repeats');
+    expect(w1Wed.workoutId).toBe('preset-endurance-z2');
+    expect(w1Thu.workoutId).toBe('book-p170-tempo-mt-w1');
+    expect(w1Thu.notes).toContain('MT Intervals');
+    expect(w1Sat.workoutId).toBe('book-p170-steady-state-3x10');
+
+    // Advanced level upgrades Wed to 2x20m Climbing Tempo and adds Mon Recovery Ride when 6 days/week
+    const advPlan = generateTrainingPlan({
+      focus: 'climbing',
+      level: 'advanced',
+      durationMonths: 3,
+      daysPerWeek: 6,
+      ftpTestType: 'ftp20',
+      startDateIso: '2026-01-05',
+      currentFtpW: 240,
+      targetFtpW: 270,
+    });
+    const advW1Mon = advPlan.weeks[0].sessions.find((s) => s.dayOfWeek === 1)!;
+    const advW1Wed = advPlan.weeks[0].sessions.find((s) => s.dayOfWeek === 3)!;
+    expect(advW1Mon.role).toBe('recovery');
+    expect(advW1Wed.workoutId).toBe('book-p170-climbing-tempo');
+    expect(advW1Wed.notes).toContain('2x20m Tempo');
+
+    // Weeks 4, 8, 12 all include Monthly FTP Test using selected protocol (ftp20)
+    for (const wIdx of [3, 7, 11]) {
+      const testSess = advPlan.weeks[wIdx].sessions.find((s) => s.role === 'ftp_test');
+      expect(testSess).toBeDefined();
+      expect(testSess!.workoutId).toBe('preset-ftp-20min-test');
+    }
   });
 });

@@ -16,7 +16,7 @@ import {
   PLAN_FOCUS_LIST,
   getPlanCompletionStats,
 } from '../core/plans/planEngine';
-import type { FtpTestType, PlanFocus, TrainingPlan } from '../types/cycling';
+import type { FtpTestType, PlanFocus, PlanLevel, TrainingPlan } from '../types/cycling';
 
 const DAY_NAMES = ['', 'Senin', 'Selasa', 'Rabu', 'Kamis', 'Jumat', 'Sabtu', 'Minggu'];
 
@@ -130,8 +130,9 @@ export function PlansPage() {
 
   // Plan Creator Form state
   const [focus, setFocus] = useState<PlanFocus>('climbing');
+  const [level, setLevel] = useState<PlanLevel>('beginner');
   const [durationMonths, setDurationMonths] = useState<number>(3);
-  const [daysPerWeek, setDaysPerWeek] = useState<number>(4);
+  const [daysPerWeek, setDaysPerWeek] = useState<number>(5);
   const [ftpTestType, setFtpTestType] = useState<FtpTestType>('ramp');
   const [startDateIso, setStartDateIso] = useState<string>(new Date().toISOString().slice(0, 10));
   const [planName, setPlanName] = useState<string>('');
@@ -158,6 +159,7 @@ export function PlansPage() {
     await createTrainingPlan({
       name: planName,
       focus,
+      level,
       durationMonths,
       daysPerWeek,
       ftpTestType,
@@ -243,12 +245,43 @@ export function PlansPage() {
             <p className="text-xs text-cyan-200/80 mt-2 bg-slate-900/70 border border-slate-800 rounded-xl px-3 py-2">
               <strong>{selectedFocusMeta.title}:</strong> {selectedFocusMeta.description}
             </p>
+            {focus === 'climbing' && (
+              <div className="mt-2 p-3 rounded-xl bg-emerald-950/35 border border-emerald-500/35 text-[11px] text-emerald-100/90 space-y-1">
+                <div className="font-bold text-emerald-300">
+                  Panduan Resmi Tabel Climbing Plan — The Big Book of Bicycling (Hal. 169–170):
+                </div>
+                <div className="grid grid-cols-1 md:grid-cols-2 gap-x-4 gap-y-0.5 text-slate-300">
+                  <span>• <strong>Climb Repeats:</strong> 78–83% MHR (~90–93% FTP), <strong>70–85 RPM</strong></span>
+                  <span>• <strong>MT Intervals (Muscle Tension):</strong> Gigi berat, <strong>50–60 RPM</strong>, HR rendah</span>
+                  <span>• <strong>Tempo:</strong> 80% MHR (~82% FTP), gigi agak berat, <strong>70–75 RPM</strong></span>
+                  <span>• <strong>Steady State:</strong> Lactate Threshold (~96–98% FTP), <strong>85–95 RPM</strong></span>
+                </div>
+              </div>
+            )}
           </div>
 
           {/* Plan Parameters */}
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-5 gap-3.5 text-xs">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-6 gap-3 text-xs">
             <div>
-              <label className="block text-slate-400 mb-1">2. Durasi Program</label>
+              <label className="block text-slate-400 mb-1">2. Level Program (Buku)</label>
+              <select
+                value={level}
+                onChange={(e) => {
+                  const nextLvl = e.target.value as PlanLevel;
+                  setLevel(nextLvl);
+                  if (focus === 'climbing') {
+                    setDaysPerWeek(nextLvl === 'advanced' ? 6 : 5);
+                  }
+                }}
+                className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-semibold"
+              >
+                <option value="beginner">Beginner / Menengah (Teks Hitam • 7–10j/mgg)</option>
+                <option value="advanced">Advanced / Lanjutan (Teks Putih • 11–15j/mgg)</option>
+              </select>
+            </div>
+
+            <div>
+              <label className="block text-slate-400 mb-1">3. Durasi Program</label>
               <select
                 value={durationMonths}
                 onChange={(e) => handleFocusOrDurationChange(focus, Number(e.target.value))}
@@ -256,28 +289,28 @@ export function PlansPage() {
               >
                 <option value={1}>1 Bulan (4 Minggu • 1x Tes FTP)</option>
                 <option value={2}>2 Bulan (8 Minggu • 2x Tes FTP)</option>
-                <option value={3}>3 Bulan (12 Minggu • 3x Tes FTP)</option>
+                <option value={3}>3 Bulan (12 Minggu • Tabel Penuh p.170)</option>
                 <option value={4}>4 Bulan (16 Minggu • 4x Tes FTP)</option>
-                <option value={6}>6 Bulan (24 Minggu • 6x Tes FTP)</option>
+                <option value={6}>6 Bulan (24 Minggu • 2 Siklus + 6x FTP)</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">3. Hari Latihan / Minggu</label>
+              <label className="block text-slate-400 mb-1">4. Hari Latihan / Minggu</label>
               <select
                 value={daysPerWeek}
                 onChange={(e) => setDaysPerWeek(Number(e.target.value))}
                 className="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-white font-semibold"
               >
-                <option value={3}>3 Hari / Minggu (Time-Crunched)</option>
-                <option value={4}>4 Hari / Minggu (Seimbang)</option>
-                <option value={5}>5 Hari / Minggu (Kompetitif)</option>
-                <option value={6}>6 Hari / Minggu (Intensif)</option>
+                <option value={3}>3 Hari (Sel, Kam, Sab — Inti Interval)</option>
+                <option value={4}>4 Hari (Sel, Kam, Sab, Min)</option>
+                <option value={5}>5 Hari (Sel–Min • persis tabel Beg p.170)</option>
+                <option value={6}>6 Hari (Sen–Min • persis tabel Adv p.170)</option>
               </select>
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">4. Protokol Tes FTP Bulanan</label>
+              <label className="block text-slate-400 mb-1">5. Protokol Tes FTP Bulanan</label>
               <select
                 value={ftpTestType}
                 onChange={(e) => setFtpTestType(e.target.value as FtpTestType)}
@@ -291,7 +324,7 @@ export function PlansPage() {
 
             <div>
               <label className="block text-slate-400 mb-1">
-                5. Target FTP Akhir (Saat ini: {profile.ftp}W)
+                6. Target FTP Akhir ({profile.ftp}W)
               </label>
               <div className="flex items-center gap-1.5">
                 <input
@@ -309,7 +342,7 @@ export function PlansPage() {
             </div>
 
             <div>
-              <label className="block text-slate-400 mb-1">6. Tanggal Mulai</label>
+              <label className="block text-slate-400 mb-1">7. Tanggal Mulai</label>
               <input
                 type="date"
                 value={startDateIso}

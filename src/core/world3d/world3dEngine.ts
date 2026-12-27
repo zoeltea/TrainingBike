@@ -8,6 +8,7 @@ import type {
 import { buildRoad3DVisual, type Road3DVisual } from './routeTo3dSpline';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
 import { buildEnvironment3D, type Environment3D } from './environment3d';
+import { computeRightHandedForwardBasis } from './kinematics';
 import { getPowerZoneForWatts } from '../zones';
 
 export interface World3DLiveTelemetry {
@@ -79,12 +80,12 @@ export class World3DEngine {
     });
     this.renderer.shadowMap.enabled = config.quality !== 'low';
     this.renderer.shadowMap.type =
-      config.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.BasicShadowMap;
+      config.quality === 'high' ? THREE.PCFSoftShadowMap : THREE.PCFSoftShadowMap;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.05;
+    this.renderer.toneMappingExposure = 1.12;
 
     this.scene = new THREE.Scene();
-    this.camera = new THREE.PerspectiveCamera(62, 16 / 9, 0.2, 1400);
+    this.camera = new THREE.PerspectiveCamera(50, 16 / 9, 0.2, 1600);
 
     this.cyclist = createCyclistRig3D(config.jerseyColor, config.bikeColor);
     this.scene.add(this.cyclist.root);
@@ -189,10 +190,11 @@ export class World3DEngine {
 
     this.cyclist.root.position.set(riderX, riderY, riderZ);
 
-    // Orient bike flush to road tangent (+Z forward) and up vector (+Y up)
-    this.vRight.set(frame.right.x, frame.right.y, frame.right.z);
-    this.vUp.set(frame.up.x, frame.up.y, frame.up.z);
-    this.vFwd.set(frame.tangent.x, frame.tangent.y, frame.tangent.z);
+    // Strictly right-handed rotation basis (det = +1) so cyclist local +Z faces FORWARD along +tangent!
+    const basis = computeRightHandedForwardBasis(frame);
+    this.vRight.set(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z);
+    this.vUp.set(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z);
+    this.vFwd.set(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z);
     this.mBasis.makeBasis(this.vRight, this.vUp, this.vFwd);
     this.cyclist.root.quaternion.setFromRotationMatrix(this.mBasis);
 
@@ -216,49 +218,60 @@ export class World3DEngine {
 
     // Compute target camera position & look-at based on selected angle
     const mode = this.config.cameraMode;
+    const targetFov =
+      mode === 'pov'
+        ? 62
+        : mode === 'aero'
+          ? 56 + Math.min(5, this.telemetry.speedKmh * 0.08)
+          : 50 + Math.min(3.5, this.telemetry.speedKmh * 0.05);
+    if (Math.abs(this.camera.fov - targetFov) > 0.1) {
+      this.camera.fov += (targetFov - this.camera.fov) * Math.min(1, dtSec * 3.5);
+      this.camera.updateProjectionMatrix();
+    }
+
     if (mode === 'pov') {
-      // First-person cockpit from just above handlebar
+      // First-person cockpit from just above handlebar looking straight down the road
       this.desiredCamPos.set(
-        riderX + frame.tangent.x * 0.55 + frame.up.x * 1.48,
-        riderY + frame.tangent.y * 0.55 + frame.up.y * 1.48,
-        riderZ + frame.tangent.z * 0.55 + frame.up.z * 1.48,
+        riderX + frame.tangent.x * 0.55 + frame.up.x * 1.46,
+        riderY + frame.tangent.y * 0.55 + frame.up.y * 1.46,
+        riderZ + frame.tangent.z * 0.55 + frame.up.z * 1.46,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 18 + frame.up.x * 1.1,
-        riderY + frame.tangent.y * 18 + frame.up.y * 1.1,
-        riderZ + frame.tangent.z * 18 + frame.up.z * 1.1,
+        riderX + frame.tangent.x * 22 + frame.up.x * 1.15,
+        riderY + frame.tangent.y * 22 + frame.up.y * 1.15,
+        riderZ + frame.tangent.z * 22 + frame.up.z * 1.15,
       );
     } else if (mode === 'side') {
-      // Side profile camera showing IK leg cadence & incline angle
+      // Right-side drivetrain profile camera showing IK leg cadence & road gradient
       this.desiredCamPos.set(
-        riderX + frame.right.x * 4.4 + frame.tangent.x * 0.8 + frame.up.x * 1.5,
-        riderY + frame.right.y * 4.4 + frame.tangent.y * 0.8 + frame.up.y * 1.5,
-        riderZ + frame.right.z * 4.4 + frame.tangent.z * 0.8 + frame.up.z * 1.5,
+        riderX + frame.right.x * 3.6 + frame.tangent.x * 0.4 + frame.up.x * 1.35,
+        riderY + frame.right.y * 3.6 + frame.tangent.y * 0.4 + frame.up.y * 1.35,
+        riderZ + frame.right.z * 3.6 + frame.tangent.z * 0.4 + frame.up.z * 1.35,
       );
-      this.desiredLookAt.set(riderX, riderY + 1.0, riderZ);
+      this.desiredLookAt.set(riderX, riderY + 0.95, riderZ);
     } else if (mode === 'aero') {
-      // Low close chase cam for speed sensation
+      // Low dramatic pro-peloton rear-right chase angle
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 3.1 + frame.right.x * 0.5 + frame.up.x * 1.45,
-        riderY - frame.tangent.y * 3.1 + frame.right.y * 0.5 + frame.up.y * 1.45,
-        riderZ - frame.tangent.z * 3.1 + frame.right.z * 0.5 + frame.up.z * 1.45,
+        riderX - frame.tangent.x * 2.65 + frame.right.x * 0.72 + frame.up.x * 1.25,
+        riderY - frame.tangent.y * 2.65 + frame.right.y * 0.72 + frame.up.y * 1.25,
+        riderZ - frame.tangent.z * 2.65 + frame.right.z * 0.72 + frame.up.z * 1.25,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 11 + frame.up.x * 1.1,
-        riderY + frame.tangent.y * 11 + frame.up.y * 1.1,
-        riderZ + frame.tangent.z * 11 + frame.up.z * 11 * 0 + frame.up.z * 1.1,
+        riderX + frame.tangent.x * 12 + frame.up.x * 1.05,
+        riderY + frame.tangent.y * 12 + frame.up.y * 1.05,
+        riderZ + frame.tangent.z * 12 + frame.up.z * 1.05,
       );
     } else {
-      // Classic Zwift-style elevated third-person Chase Cam
+      // Cinematic 3/4 rear-left Chase Cam (closely matches mockup framing: hero cyclist + sweeping road & mountains!)
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 5.2 + frame.up.x * 2.55,
-        riderY - frame.tangent.y * 5.2 + frame.up.y * 2.55,
-        riderZ - frame.tangent.z * 5.2 + frame.up.z * 2.55,
+        riderX - frame.tangent.x * 3.35 - frame.right.x * 0.58 + frame.up.x * 1.62,
+        riderY - frame.tangent.y * 3.35 - frame.right.y * 0.58 + frame.up.y * 1.62,
+        riderZ - frame.tangent.z * 3.35 - frame.right.z * 0.58 + frame.up.z * 1.62,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 10 + frame.up.x * 1.25,
-        riderY + frame.tangent.y * 10 + frame.up.y * 1.25,
-        riderZ + frame.tangent.z * 10 + frame.up.z * 1.25,
+        riderX + frame.tangent.x * 14 + frame.right.x * 0.35 + frame.up.x * 1.12,
+        riderY + frame.tangent.y * 14 + frame.right.y * 0.35 + frame.up.y * 1.12,
+        riderZ + frame.tangent.z * 14 + frame.right.z * 0.35 + frame.up.z * 1.12,
       );
     }
 

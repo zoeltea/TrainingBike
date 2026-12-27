@@ -36,8 +36,8 @@ export function ElevationChart({
 
   const vw = 1000;
   const vh = 200;
-  const padTop = compact ? 10 : 22;
-  const padBottom = compact ? 6 : 22;
+  const padTop = compact ? 14 : 38;
+  const padBottom = compact ? 8 : 16;
   const plotH = vh - padTop - padBottom;
 
   const elevations = route.points.map((p) => p.elevationM);
@@ -48,13 +48,15 @@ export function ElevationChart({
   const toX = (distM: number) => (distM / route.totalDistanceM) * vw;
   const toY = (eleM: number) => padTop + plotH - ((eleM - minEle) / spanEle) * plotH;
 
-  // Downsample segments for smooth rendering on large GPX files
   const maxCols = compact ? 90 : 180;
   const step = Math.max(1, Math.floor(route.points.length / maxCols));
   const sampled = route.points.filter((_, idx) => idx % step === 0 || idx === route.points.length - 1);
 
   const riderState =
     currentDistanceM !== undefined ? getRouteStateAtDistance(route, currentDistanceM) : null;
+  const riderPct = riderState
+    ? Math.max(0, Math.min(100, (riderState.lapDistanceM / route.totalDistanceM) * 100))
+    : null;
   const riderX = riderState ? toX(riderState.lapDistanceM) : null;
   const riderY = riderState ? toY(riderState.elevationM) : null;
 
@@ -62,13 +64,18 @@ export function ElevationChart({
     .map((p, idx) => `${idx === 0 ? 'M' : 'L'} ${toX(p.distanceM).toFixed(1)} ${toY(p.elevationM).toFixed(1)}`)
     .join(' ');
 
+  const startEle = Math.round(route.points[0].elevationM);
+  const endEle = Math.round(route.points[route.points.length - 1].elevationM);
+
   return (
-    <div className="w-full relative select-none">
+    <div
+      style={{ height }}
+      className="w-full relative select-none rounded-xl bg-slate-950/90 border border-slate-800/80 overflow-hidden"
+    >
       <svg
         viewBox={`0 0 ${vw} ${vh}`}
         preserveAspectRatio="none"
-        style={{ height }}
-        className="w-full rounded-xl bg-slate-950/90 border border-slate-800/80 overflow-hidden"
+        className="w-full h-full block"
       >
         {/* Colored grade polygons */}
         {sampled.slice(0, -1).map((p0, idx) => {
@@ -85,42 +92,59 @@ export function ElevationChart({
               key={idx}
               points={`${x1},${yBase} ${x1},${y1} ${x2},${y2} ${x2},${yBase}`}
               fill={color}
-              fillOpacity={0.38}
+              fillOpacity={0.34}
             />
           );
         })}
 
         {/* Crisp top ridge stroke */}
-        <path d={linePath} fill="none" stroke="#e2e8f0" strokeWidth={compact ? 2 : 2.5} strokeOpacity={0.9} />
+        <path
+          d={linePath}
+          fill="none"
+          stroke="#e2e8f0"
+          strokeWidth={compact ? 2.5 : 3}
+          strokeOpacity={0.92}
+          vectorEffect="non-scaling-stroke"
+        />
 
-        {/* Live rider marker */}
-        {riderX !== null && riderY !== null && (
-          <g>
-            <line
-              x1={riderX}
-              x2={riderX}
-              y1={padTop}
-              y2={padTop + plotH}
-              stroke="#22d3ee"
-              strokeWidth={2}
-              strokeDasharray="4 3"
-            />
-            <circle cx={riderX} cy={riderY} r={7} fill="#22d3ee" stroke="#090d16" strokeWidth={2.5} />
-          </g>
-        )}
-
-        {/* Min/Max Elevation & Distance Labels */}
-        {!compact && (
-          <>
-            <text x={10} y={16} fill="#94a3b8" fontSize="11" fontWeight="600">
-              Max {Math.round(maxEle)}m • Gain +{route.elevationGainM}m
-            </text>
-            <text x={vw - 10} y={16} textAnchor="end" fill="#94a3b8" fontSize="11" fontWeight="600">
-              {(route.totalDistanceM / 1000).toFixed(1)} km (Max {route.maxGradePct}%)
-            </text>
-          </>
+        {/* Vertical progress line */}
+        {riderX !== null && (
+          <line
+            x1={riderX}
+            x2={riderX}
+            y1={padTop}
+            y2={padTop + plotH}
+            stroke="#22d3ee"
+            strokeWidth={1.8}
+            strokeDasharray="4 3"
+            vectorEffect="non-scaling-stroke"
+          />
         )}
       </svg>
+
+      {/* Crisp circular rider dot rendered in unstretched screen space */}
+      {riderPct !== null && riderY !== null && (
+        <div
+          className="absolute w-3 h-3 rounded-full bg-cyan-400 border-2 border-slate-950 shadow-[0_0_10px_#22d3ee] pointer-events-none -translate-x-1/2 -translate-y-1/2"
+          style={{
+            left: `${riderPct}%`,
+            top: `${(riderY / vh) * 100}%`,
+          }}
+        />
+      )}
+
+      {/* Unstretched crisp HTML overlay labels */}
+      {!compact && (
+        <div className="absolute top-1 left-2.5 right-2.5 flex items-center justify-between gap-2 text-[10px] font-semibold text-slate-300/90 pointer-events-none tabular-nums">
+          <span>
+            Start {startEle}m → Max {Math.round(maxEle)}m • Gain +{route.elevationGainM}m
+          </span>
+          <span>
+            {riderState ? `${Math.round(riderState.progressPct)}% • ` : ''}
+            {(route.totalDistanceM / 1000).toFixed(1)} km (Max {route.maxGradePct}% • End {endEle}m)
+          </span>
+        </div>
+      )}
     </div>
   );
 }

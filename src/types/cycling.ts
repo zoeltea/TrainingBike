@@ -129,6 +129,7 @@ export type PlanFocus =
   | 'weight_loss';
 
 export type FtpTestType = 'ramp' | 'ftp20' | 'ftp8';
+export type PlanLevel = 'beginner' | 'advanced';
 
 export interface PlanSession {
   id: string;
@@ -167,6 +168,7 @@ export interface TrainingPlan {
   id: string;
   name: string;
   focus: PlanFocus;
+  level?: PlanLevel;
   durationMonths: number; // 1..6
   daysPerWeek: number; // 3..6
   ftpTestType: FtpTestType;

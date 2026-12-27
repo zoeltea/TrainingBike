@@ -410,6 +410,184 @@ export const PRESET_WORKOUTS: Workout[] = [
   },
 
   // =========================================================================
+  // 2B. EXACT WORKOUTS FROM "HOW TO CRUSH CLIMBS" TABLE (PDF PAGE 169-170)
+  // =========================================================================
+  {
+    id: 'book-p170-climb-repeats-2x8',
+    name: 'Climb Repeats 2x8m / 3x8m (Hal. 170 • W1–W2)',
+    description:
+      'Dari Tabel Climbing Plan Hal. 169–170 (Selasa W1–W2): tanjakan stabil 78–83% MHR (~90% FTP) pada cadence 70–85 RPM dengan istirahat 8 menit. Fondasi kontrol ritme menanjak.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'sweetspot'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 24,
+    updatedAt: T0 + 24,
+    blocks: [
+      { id: 'p170-cr1-w', type: 'warmup', label: 'Warmup Z1–Z2', durationSec: 600, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.68, cadenceTarget: 84, cueText: 'Pemanasan santai 10 menit sebelum Climb Repeats.' },
+      { id: 'p170-cr1-i', type: 'intervals', label: 'Climb Repeats 3x8m (70–85 RPM)', durationSec: 480, unit: 'ftpPct', powerStart: 0.90, repeat: 3, offDurationSec: 480, offPower: 0.55, cadenceTarget: 78, cueText: 'Hal. 169: Steady climb 78–83% MHR (~90% FTP), cadence 70–85 RPM, napas ritmis!' },
+      { id: 'p170-cr1-c', type: 'cooldown', label: 'Cooldown Spin', durationSec: 420, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 82 },
+    ],
+  },
+  {
+    id: 'book-p170-climb-repeats-3x10',
+    name: 'Climb Repeats 3x10m (Hal. 170 • W5–W6 & W10)',
+    description:
+      'Dari Tabel Climbing Plan Hal. 169–170 (Selasa W5–W6 & W10): progresi 3x10 menit Climb Repeats (78–83% MHR / ~92% FTP, 70–85 RPM) dengan istirahat 8 menit antar interval.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'sweetspot'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 25,
+    updatedAt: T0 + 25,
+    blocks: [
+      { id: 'p170-cr2-w', type: 'warmup', label: 'Warmup Z1–Z2', durationSec: 600, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.70, cadenceTarget: 84 },
+      { id: 'p170-cr2-i', type: 'intervals', label: 'Climb Repeats 3x10m (70–85 RPM)', durationSec: 600, unit: 'ftpPct', powerStart: 0.92, repeat: 3, offDurationSec: 480, offPower: 0.55, cadenceTarget: 80, cueText: 'Duduk rapi, jaga cadence 70–85 RPM dan ritme napas sepanjang 10 menit.' },
+      { id: 'p170-cr2-c', type: 'cooldown', label: 'Cooldown', durationSec: 420, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 82 },
+    ],
+  },
+  {
+    id: 'book-p170-climb-repeats-2x15',
+    name: 'Climb Repeats 2x15m / 4x10m (Hal. 170 • W11 Peak)',
+    description:
+      'Dari Tabel Climbing Plan Hal. 169–170 (Week 11 Peak): 2x15 menit (Beginner) atau setara 4x10m (Advanced) Climb Repeats di ~93% FTP (70–85 RPM) untuk puncak daya tahan tanjakan panjang.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'peak'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 26,
+    updatedAt: T0 + 26,
+    blocks: [
+      { id: 'p170-cr3-w', type: 'warmup', label: 'Warmup', durationSec: 600, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.72, cadenceTarget: 85 },
+      { id: 'p170-cr3-i', type: 'intervals', label: 'Climb Repeats 2x15m (70–85 RPM)', durationSec: 900, unit: 'ftpPct', powerStart: 0.93, repeat: 2, offDurationSec: 600, offPower: 0.55, cadenceTarget: 80, cueText: 'Week 11 Peak! Tahan 15 menit stabil di bawah threshold (back it down 10%).' },
+      { id: 'p170-cr3-c', type: 'cooldown', label: 'Cooldown', durationSec: 420, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 82 },
+    ],
+  },
+  {
+    id: 'book-p170-tempo-mt-w1',
+    name: 'Tempo + MT Intervals 2x10m + 3x5m (Hal. 170 • Kam W1–W3)',
+    description:
+      'Sesi ciri khas Kamis di Tabel Hal. 170 (W1–W3): kombinasi 2x10m Tempo (80% MHR / ~82% FTP, 70–75 RPM) dilanjutkan 3x5m Muscle Tension (MT) gigi berat cadence rendah (50–60 RPM) untuk kekuatan otot tanjakan.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'torque', 'mt-intervals'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 27,
+    updatedAt: T0 + 27,
+    blocks: [
+      { id: 'p170-mt1-w', type: 'warmup', label: 'Warmup', durationSec: 480, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.68, cadenceTarget: 85 },
+      { id: 'p170-mt1-t', type: 'intervals', label: 'Tempo 2x10m (70–75 RPM)', durationSec: 600, unit: 'ftpPct', powerStart: 0.82, repeat: 2, offDurationSec: 480, offPower: 0.55, cadenceTarget: 72, cueText: 'Tempo 80% MHR (~82% FTP) di gigi agak berat, 70–75 RPM.' },
+      { id: 'p170-mt1-m', type: 'intervals', label: 'MT Intervals 3x5m (50–60 RPM)', durationSec: 300, unit: 'ftpPct', powerStart: 0.80, repeat: 3, offDurationSec: 180, offPower: 0.52, cadenceTarget: 55, cueText: 'MUSCLE TENSION (MT): Gigi berat 50–60 RPM, detak jantung rendah, latih kekuatan dorong!' },
+      { id: 'p170-mt1-c', type: 'cooldown', label: 'High-Cadence Cooldown', durationSec: 360, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 90, cueText: 'Putar kaki ringan 90 RPM untuk melemaskan otot setelah MT.' },
+    ],
+  },
+  {
+    id: 'book-p170-tempo-mt-w5',
+    name: 'Tempo + MT Intervals 2x15m + 4x5m (Hal. 170 • Kam W5–W8)',
+    description:
+      'Progresi Kamis Fase Build Tabel Hal. 170 (W5–W8): 2x15m Tempo (70–75 RPM) + 4x5m Muscle Tension (MT) di cadence 50–60 RPM untuk kekuatan tanjakan berkelanjutan.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'torque', 'mt-intervals'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 28,
+    updatedAt: T0 + 28,
+    blocks: [
+      { id: 'p170-mt2-w', type: 'warmup', label: 'Warmup', durationSec: 480, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.70, cadenceTarget: 85 },
+      { id: 'p170-mt2-t', type: 'intervals', label: 'Tempo 2x15m (70–75 RPM)', durationSec: 900, unit: 'ftpPct', powerStart: 0.83, repeat: 2, offDurationSec: 360, offPower: 0.55, cadenceTarget: 72, cueText: '2x15m Tempo mantap di 70–75 RPM (80% MHR).' },
+      { id: 'p170-mt2-m', type: 'intervals', label: 'MT Intervals 4x5m (50–60 RPM)', durationSec: 300, unit: 'ftpPct', powerStart: 0.82, repeat: 4, offDurationSec: 180, offPower: 0.52, cadenceTarget: 55, cueText: 'MT 4x5m @ 50–60 RPM! Fokus pinggul tenang, dorongan kuat penuh torsi.' },
+      { id: 'p170-mt2-c', type: 'cooldown', label: 'High-Cadence Cooldown', durationSec: 360, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 90 },
+    ],
+  },
+  {
+    id: 'book-p170-tempo-mt-w9',
+    name: 'Tempo + MT Intervals 2x10m + 5x5m (Hal. 170 • Kam W9–W11)',
+    description:
+      'Progresi Kamis Fase Peak Tabel Hal. 170 (W9–W11): 2x10m Tempo (70–75 RPM) + 5x5m (hingga 4x7m di W11) Muscle Tension (50–60 RPM) — kekuatan puncak sebelum hari lomba/tanjakan.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'torque', 'mt-intervals', 'peak'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 29,
+    updatedAt: T0 + 29,
+    blocks: [
+      { id: 'p170-mt3-w', type: 'warmup', label: 'Warmup', durationSec: 480, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.70, cadenceTarget: 85 },
+      { id: 'p170-mt3-t', type: 'intervals', label: 'Tempo 2x10m (70–75 RPM)', durationSec: 600, unit: 'ftpPct', powerStart: 0.84, repeat: 2, offDurationSec: 300, offPower: 0.55, cadenceTarget: 73, cueText: '2x10m Tempo pemanasan kekuatan sebelum blok MT panjang.' },
+      { id: 'p170-mt3-m', type: 'intervals', label: 'MT Intervals 5x5m (50–60 RPM)', durationSec: 300, unit: 'ftpPct', powerStart: 0.84, repeat: 5, offDurationSec: 180, offPower: 0.52, cadenceTarget: 55, cueText: '5x5m MT Peak @ 50–60 RPM! Seperti latihan beban khusus di atas sepeda.' },
+      { id: 'p170-mt3-c', type: 'cooldown', label: 'High-Cadence Cooldown', durationSec: 360, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 92 },
+    ],
+  },
+  {
+    id: 'book-p170-steady-state-3x10',
+    name: 'Steady State on a Climb 3x10m (Hal. 170 • Sab W1–W5)',
+    description:
+      'Dari Tabel Climbing Plan Hal. 169–170 (Sabtu W1–W5): 3x10 menit Steady State tepat di Lactate Threshold (85% + 3 bpm MHR / ~97% FTP) dengan cadence tinggi 85–95 RPM.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'threshold'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 29 + 0.1,
+    updatedAt: T0 + 29 + 0.1,
+    blocks: [
+      { id: 'p170-ss1-w', type: 'warmup', label: 'Warmup', durationSec: 600, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.74, cadenceTarget: 88 },
+      { id: 'p170-ss1-i', type: 'intervals', label: 'Steady State Climb 3x10m (85–95 RPM)', durationSec: 600, unit: 'ftpPct', powerStart: 0.97, repeat: 3, offDurationSec: 480, offPower: 0.55, cadenceTarget: 90, cueText: 'Hal. 169 Steady State: Lactate Threshold (~97% FTP), putaran halus 85–95 RPM!' },
+      { id: 'p170-ss1-c', type: 'cooldown', label: 'Cooldown', durationSec: 420, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 84 },
+    ],
+  },
+  {
+    id: 'book-p170-steady-state-2x20',
+    name: 'Steady State on a Climb 2x20m (Hal. 170 • W6–W7)',
+    description:
+      'Dari Tabel Climbing Plan Hal. 169–170 (Week 6–7): 2x20 menit Steady State di Lactate Threshold (~96% FTP, 85–95 RPM, istirahat 6–8 menit) — ujian sejati daya tanjakan panjang.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'threshold', 'ftp'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 29 + 0.2,
+    updatedAt: T0 + 29 + 0.2,
+    blocks: [
+      { id: 'p170-ss2-w', type: 'warmup', label: 'Warmup', durationSec: 600, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.74, cadenceTarget: 88 },
+      { id: 'p170-ss2-i', type: 'intervals', label: 'Steady State Climb 2x20m (85–95 RPM)', durationSec: 1200, unit: 'ftpPct', powerStart: 0.96, repeat: 2, offDurationSec: 420, offPower: 0.55, cadenceTarget: 88, cueText: '2x20m Steady State Climb! Jaga ritme stabil, jangan meledak di 5 menit awal.' },
+      { id: 'p170-ss2-c', type: 'cooldown', label: 'Cooldown', durationSec: 420, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 84 },
+    ],
+  },
+  {
+    id: 'book-p170-climbing-tempo',
+    name: 'Climbing Tempo 2x20m / 40m (Hal. 170 • Rab/Min)',
+    description:
+      'Dari Tabel Climbing Plan Hal. 169–170 (Rabu Advanced & Minggu): blok Tempo panjang 2x20m (hingga 40–50m kontinu di W10–W11) pada 80% MHR (~82% FTP), cadence 70–75 RPM.',
+    category: 'climbing',
+    source: 'book_emily_furia',
+    sourceDetail: 'The Big Book of Bicycling — Tabel Climbing Plan (Hal. 169–170)',
+    tags: ['book', 'p170', 'climbing', 'tempo', 'endurance'],
+    isPreset: true,
+    author: 'CTS / Emily Furia (p. 170)',
+    createdAt: T0 + 29 + 0.3,
+    updatedAt: T0 + 29 + 0.3,
+    blocks: [
+      { id: 'p170-ct-w', type: 'warmup', label: 'Warmup', durationSec: 480, unit: 'ftpPct', powerStart: 0.45, powerEnd: 0.68, cadenceTarget: 84 },
+      { id: 'p170-ct-i', type: 'intervals', label: 'Climbing Tempo 2x20m (70–75 RPM)', durationSec: 1200, unit: 'ftpPct', powerStart: 0.82, repeat: 2, offDurationSec: 480, offPower: 0.55, cadenceTarget: 72, cueText: 'Hal. 169 Tempo: 80% MHR (~82% FTP), gigi agak berat 70–75 RPM.' },
+      { id: 'p170-ct-c', type: 'cooldown', label: 'Cooldown', durationSec: 360, unit: 'ftpPct', powerStart: 0.55, powerEnd: 0.38, cadenceTarget: 85 },
+    ],
+  },
+
+  // =========================================================================
   // 3. POPULAR WORLDWIDE CYCLING WORKOUTS (Zwift / TrainerRoad / Science)
   // =========================================================================
   {
