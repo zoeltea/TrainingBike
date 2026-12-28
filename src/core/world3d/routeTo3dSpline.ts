@@ -1,4 +1,5 @@
 import * as THREE from 'three';
+import { addTeaGarden } from './teaGarden';
 import type { Route } from '../../types/cycling';
 import {
   buildRoad3DPoints,
@@ -775,7 +776,9 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     }
   };
 
+  const disposeGarden = addTeaGarden({ group, totalDistanceM }, bankGeo, stepM, colsPerRow, leftStations.length);
   const dispose = () => {
+    disposeGarden();
     asphalt.map.dispose();
     asphalt.bumpMap.dispose();
     asphalt.roughnessMap.dispose();

@@ -139,7 +139,7 @@ export class World3DEngine {
 
     this.renderer.outputColorSpace = THREE.SRGBColorSpace;
     this.renderer.toneMapping = THREE.ACESFilmicToneMapping;
-    this.renderer.toneMappingExposure = 1.1;
+    this.renderer.toneMappingExposure = 0.91;
     this.renderer.shadowMap.enabled = !this.isSoftwareGl && config.quality !== 'low';
     this.renderer.shadowMap.type = THREE.PCFSoftShadowMap;
 
@@ -584,16 +584,19 @@ export class World3DEngine {
         riderZ + frame.tangent.z * 13 + frame.up.z * 1.02,
       );
     } else {
-      // Heroic cinematic 3/4 rear-left chase framing (matched to assets/mockup_3d_cyclist.jpg!)
+      const intro = 1 - THREE.MathUtils.smoothstep(this.visualDistanceM, 920, 1000);
+      const chaseDistance = 2.95 + 2.15 * intro;
+      const chaseHeight = 1.48 + 0.43 * intro;
+      const aimHeight = 1.12 - 0.84 * intro;
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 2.95 - frame.right.x * 0.62 + frame.up.x * 1.48,
-        riderY - frame.tangent.y * 2.95 - frame.right.y * 0.62 + frame.up.y * 1.48,
-        riderZ - frame.tangent.z * 2.95 - frame.right.z * 0.62 + frame.up.z * 1.48,
+        riderX - frame.tangent.x * chaseDistance - frame.right.x * 0.62 + frame.up.x * chaseHeight,
+        riderY - frame.tangent.y * chaseDistance - frame.right.y * 0.62 + frame.up.y * chaseHeight,
+        riderZ - frame.tangent.z * chaseDistance - frame.right.z * 0.62 + frame.up.z * chaseHeight,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 16.5 + frame.right.x * 0.48 + frame.up.x * 1.12,
-        riderY + frame.tangent.y * 16.5 + frame.right.y * 0.48 + frame.up.y * 1.12,
-        riderZ + frame.tangent.z * 16.5 + frame.right.z * 0.48 + frame.up.z * 1.12,
+        riderX + frame.tangent.x * 16.5 + frame.right.x * 0.48 + frame.up.x * aimHeight,
+        riderY + frame.tangent.y * 16.5 + frame.right.y * 0.48 + frame.up.y * aimHeight,
+        riderZ + frame.tangent.z * 16.5 + frame.right.z * 0.48 + frame.up.z * aimHeight,
       );
     }
 
