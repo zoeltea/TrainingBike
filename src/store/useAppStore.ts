@@ -41,6 +41,43 @@ import {
 import { sensorManager } from '../core/ble/sensorManager';
 import { computeRollingAverage, summarizeActivity } from '../core/analytics';
 import { getRouteStateAtDistance, stepVirtualSpeedKmh } from '../core/physics';
+import { evaluateAeroState } from '../core/aerodynamics';
+import { enqueueSyncMutation, isLocalUnowned } from '../core/online/syncEngine';
+import { useOnlineStore } from './useOnlineStore';
+
+/**
+ * Determines whether pedaling power truly comes from a physical BLE power meter / smart trainer
+ * rather than the built-in MockTrainerTransport (even if a physical HR strap is connected!).
+ */
+export function resolvePowerSensorSource(
+  devices: BleDeviceInfo[],
+  assignments: SensorAssignments,
+): 'ble_hardware' | 'virtual_simulator' {
+  const powerDeviceId = assignments.power ?? assignments.controllable;
+  if (powerDeviceId) {
+    const dev = devices.find((d) => d.id === powerDeviceId && d.connected);
+    if (dev) {
+      return dev.transport === 'mock' ? 'virtual_simulator' : 'ble_hardware';
+    }
+  }
+  const hasRealPowerDevice = devices.some(
+    (d) =>
+      d.connected &&
+      d.transport !== 'mock' &&
+      (d.capabilities.includes('ftms') || d.capabilities.includes('cps')),
+  );
+  return hasRealPowerDevice ? 'ble_hardware' : 'virtual_simulator';
+}
+
+function getActiveOwnerId(): string {
+  const st = useOnlineStore.getState();
+  return st.sessionMode === 'online' && st.user ? st.user.id : 'local';
+}
+
+function matchesOwner(ownerId: string | undefined, activeOwner: string): boolean {
+  if (activeOwner === 'local') return isLocalUnowned(ownerId);
+  return ownerId === activeOwner;
+}
 import {
   evaluateWorkoutAtTime,
   flattenWorkoutBlocks,
@@ -64,7 +101,7 @@ import {
 } from '../core/routes/locationClassifier';
 import type { BandungRegion } from '../core/routes/bandungNetworkData';
 
-export type AppTab = 'ride' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
+export type AppTab = 'ride' | 'online' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
 
 const EMPTY_TELEMETRY: LiveTelemetry = {
   powerInstantW: 0,
@@ -86,6 +123,12 @@ let tickTimer: ReturnType<typeof setInterval> | null = null;
 let powerWindowBuffer: number[] = [];
 let lastCueKey = '';
 let sensorUnsubscribe: (() => void) | null = null;
+let pendingSpawnOverride: {
+  distanceM: number;
+  initialSpeedKmh: number;
+  assistRemainingSec: number;
+  targetSpeedKmh: number;
+} | null = null;
 
 interface AppState {
   activeTab: AppTab;
@@ -140,6 +183,16 @@ interface AppState {
 
   // Actions
   init: () => Promise<void>;
+  reloadForActiveOwner: () => Promise<void>;
+  registerEphemeralRoute: (route: Route) => void;
+  launchOnlineRide: (params: {
+    route?: Route;
+    routeId?: string;
+    startDistanceM?: number;
+    initialSpeedKmh?: number;
+    speedMatchAssistSec?: number;
+    autoStart?: boolean;
+  }) => void;
   setActiveTab: (tab: AppTab) => void;
   showToast: (message: string, type?: 'info' | 'success' | 'error') => void;
   clearToast: () => void;
@@ -275,15 +328,16 @@ export const useAppStore = create<AppState>((set, get) => ({
     const { profile, workouts, routes, activities, trainingPlans, savedLocations } = await initializeOfflineDatabase();
 
     const initialFreeRide = createOfflineFreeRideRoute('rshs', 'lembang');
+    const owner = getActiveOwnerId();
 
     set({
       dbReady: true,
       profile,
-      workouts,
-      routes,
-      savedLocations,
-      activities,
-      trainingPlans,
+      workouts: workouts.filter((w) => w.isPreset || matchesOwner(w.ownerId, owner)),
+      routes: routes.filter((r) => r.isPreset || matchesOwner(r.ownerId, owner)),
+      savedLocations: savedLocations.filter((l) => matchesOwner(l.ownerId, owner)),
+      activities: activities.filter((a) => matchesOwner(a.ownerId, owner)),
+      trainingPlans: trainingPlans.filter((p) => matchesOwner(p.ownerId, owner)),
       cockpitView: profile.cockpitView ?? '3d',
       powerSmoothing: profile.defaultSmoothing,
       selectedWorkoutId: workouts[0]?.id ?? 'preset-sweetspot-2x15',
@@ -293,8 +347,32 @@ export const useAppStore = create<AppState>((set, get) => ({
       freeRideMeta: initialFreeRide.meta,
     });
 
+    // Keep Dexie lists strictly isolated whenever user switches Offline <-> Account A <-> Account B or sync pulls!
+    useOnlineStore.getState().registerDataChangedHandler(async () => {
+      await get().reloadForActiveOwner();
+    });
+    // Auto-start all Group Ride members cleanly on server countdown completion
+    useOnlineStore.getState().registerGroupAutoStartHandler((group) => {
+      const snap = group.routeSnapshot && group.routeSnapshot.points?.length ? group.routeSnapshot : undefined;
+      get().launchOnlineRide({
+        route: snap,
+        routeId: group.routeId,
+        startDistanceM: 0,
+        initialSpeedKmh: 0,
+        autoStart: true,
+      });
+    });
+
     if (typeof window !== 'undefined') {
-      const updateOnline = () => set({ isOnline: navigator.onLine });
+      const updateOnline = () => {
+        set({ isOnline: navigator.onLine });
+        if (navigator.onLine) {
+          const onlineSt = useOnlineStore.getState();
+          if (onlineSt.sessionMode === 'online' && onlineSt.user && !onlineSt.pendingMigrationCounts) {
+            void onlineSt.syncNow(get().profile);
+          }
+        }
+      };
       window.addEventListener('online', updateOnline);
       window.addEventListener('offline', updateOnline);
 
@@ -379,6 +457,65 @@ export const useAppStore = create<AppState>((set, get) => ({
           });
         }
       });
+    }
+  },
+
+  reloadForActiveOwner: async () => {
+    const owner = getActiveOwnerId();
+    const [workouts, routes, activities, trainingPlans, savedLocations] = await Promise.all([
+      db.workouts.orderBy('updatedAt').reverse().toArray(),
+      db.routes.orderBy('createdAt').toArray(),
+      db.activities.orderBy('startedAt').reverse().toArray(),
+      db.trainingPlans.orderBy('updatedAt').reverse().toArray(),
+      db.savedLocations.orderBy('createdAt').reverse().toArray(),
+    ]);
+    set({
+      workouts: workouts.filter((w) => w.isPreset || matchesOwner(w.ownerId, owner)),
+      routes: routes.filter((r) => r.isPreset || matchesOwner(r.ownerId, owner)),
+      activities: activities.filter((a) => matchesOwner(a.ownerId, owner)),
+      trainingPlans: trainingPlans.filter((p) => matchesOwner(p.ownerId, owner)),
+      savedLocations: savedLocations.filter((l) => matchesOwner(l.ownerId, owner)),
+    });
+  },
+
+  registerEphemeralRoute: (route) => {
+    if (!route || !route.id || !route.points?.length) return;
+    set((s) => {
+      const exists = s.routes.some((r) => r.id === route.id);
+      return exists ? {} : { routes: [route, ...s.routes] };
+    });
+  },
+
+  launchOnlineRide: ({ route, routeId, startDistanceM = 0, initialSpeedKmh = 0, speedMatchAssistSec = 0, autoStart = true }) => {
+    if (route && route.id && route.points?.length) {
+      get().registerEphemeralRoute(route);
+    }
+    const targetRouteId = route?.id || routeId || get().selectedRouteId;
+    pendingSpawnOverride = {
+      distanceM: Math.max(0, startDistanceM),
+      initialSpeedKmh: Math.max(0, initialSpeedKmh),
+      assistRemainingSec: Math.max(0, speedMatchAssistSec),
+      targetSpeedKmh: Math.max(0, initialSpeedKmh),
+    };
+    set({
+      selectedRouteId: targetRouteId,
+      rideMode: 'sim',
+      activeTab: 'ride',
+    });
+    if (autoStart) {
+      get().startRide();
+    } else {
+      const r = get().routes.find((rt) => rt.id === targetRouteId);
+      const rs = r ? getRouteStateAtDistance(r, startDistanceM) : null;
+      set((s) => ({
+        telemetry: {
+          ...s.telemetry,
+          distanceM: startDistanceM,
+          speedKmh: initialSpeedKmh,
+          elevationM: rs?.elevationM ?? s.telemetry.elevationM,
+          gradePct: rs?.gradePct ?? 0,
+        },
+      }));
     }
   },
 
@@ -688,18 +825,33 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   saveWorkout: async (workout) => {
-    const normalized: Workout = { ...workout, updatedAt: Date.now() };
+    const owner = getActiveOwnerId();
+    const isOnlineSession = owner !== 'local';
+    const normalized: Workout = {
+      ...workout,
+      ownerId: workout.isPreset ? undefined : owner,
+      syncStatus: workout.isPreset ? undefined : isOnlineSession ? 'pending' : 'local_only',
+      updatedAt: Date.now(),
+    };
     await db.workouts.put(normalized);
-    const workouts = await db.workouts.orderBy('updatedAt').reverse().toArray();
-    set({ workouts, selectedWorkoutId: normalized.id });
-    get().showToast(`Workout "${normalized.name}" tersimpan offline.`, 'success');
+    if (!normalized.isPreset && isOnlineSession) {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'workout', entityId: normalized.id, action: 'upsert' });
+    }
+    await get().reloadForActiveOwner();
+    set({ selectedWorkoutId: normalized.id });
+    get().showToast(`Workout "${normalized.name}" tersimpan.`, 'success');
   },
 
   deleteWorkout: async (id) => {
+    const owner = getActiveOwnerId();
     await db.workouts.delete(id);
-    const workouts = await db.workouts.orderBy('updatedAt').reverse().toArray();
+    if (owner !== 'local') {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'workout', entityId: id, action: 'delete' });
+    }
+    await get().reloadForActiveOwner();
+    const workouts = get().workouts;
     const sel = get().selectedWorkoutId === id ? (workouts[0]?.id ?? '') : get().selectedWorkoutId;
-    set({ workouts, selectedWorkoutId: sel });
+    set({ selectedWorkoutId: sel });
     get().showToast('Workout dihapus.', 'info');
   },
 
@@ -713,17 +865,32 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   saveRoute: async (route) => {
-    await db.routes.put(route);
-    const routes = await db.routes.orderBy('createdAt').toArray();
-    set({ routes, selectedRouteId: route.id });
-    get().showToast(`Rute "${route.name}" tersimpan offline.`, 'success');
+    const owner = getActiveOwnerId();
+    const isOnlineSession = owner !== 'local';
+    const tagged: Route = {
+      ...route,
+      ownerId: route.isPreset ? undefined : owner,
+      syncStatus: route.isPreset ? undefined : isOnlineSession ? 'pending' : 'local_only',
+    };
+    await db.routes.put(tagged);
+    if (!tagged.isPreset && isOnlineSession) {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'route', entityId: tagged.id, action: 'upsert' });
+    }
+    await get().reloadForActiveOwner();
+    set({ selectedRouteId: tagged.id });
+    get().showToast(`Rute "${tagged.name}" tersimpan.`, 'success');
   },
 
   deleteRoute: async (id) => {
+    const owner = getActiveOwnerId();
     await db.routes.delete(id);
-    const routes = await db.routes.orderBy('createdAt').toArray();
+    if (owner !== 'local') {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'route', entityId: id, action: 'delete' });
+    }
+    await get().reloadForActiveOwner();
+    const routes = get().routes;
     const sel = get().selectedRouteId === id ? (routes[0]?.id ?? '') : get().selectedRouteId;
-    set({ routes, selectedRouteId: sel });
+    set({ selectedRouteId: sel });
     get().showToast('Rute dihapus.', 'info');
   },
 
@@ -740,39 +907,53 @@ export const useAppStore = create<AppState>((set, get) => ({
     if (existing) {
       return 'isCustom' in existing ? existing : loc;
     }
-    await db.savedLocations.put(loc);
-    const savedLocations = await db.savedLocations.orderBy('createdAt').reverse().toArray();
-    set({ savedLocations });
+    const owner = getActiveOwnerId();
+    const isOnlineSession = owner !== 'local';
+    const tagged: SavedLocation = {
+      ...loc,
+      ownerId: owner,
+      syncStatus: isOnlineSession ? 'pending' : 'local_only',
+    };
+    await db.savedLocations.put(tagged);
+    if (isOnlineSession) {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'location', entityId: tagged.id, action: 'upsert' });
+    }
+    await get().reloadForActiveOwner();
     if (!silent) {
       get().showToast(
-        `"${loc.name}" otomatis disimpan ke ${BANDUNG_REGION_LABELS[loc.region]}!`,
+        `"${tagged.name}" otomatis disimpan ke ${BANDUNG_REGION_LABELS[tagged.region]}!`,
         'success',
       );
     }
-    return loc;
+    return tagged;
   },
 
   updateCustomLocationRegion: async (id, region) => {
     const existing = await db.savedLocations.get(id);
     if (!existing) return;
-    const updated: SavedLocation = { ...existing, region };
+    const owner = getActiveOwnerId();
+    const updated: SavedLocation = { ...existing, region, syncStatus: owner !== 'local' ? 'pending' : 'local_only' };
     await db.savedLocations.put(updated);
-    const savedLocations = await db.savedLocations.orderBy('createdAt').reverse().toArray();
-    set({ savedLocations });
+    if (owner !== 'local') {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'location', entityId: id, action: 'upsert' });
+    }
+    await get().reloadForActiveOwner();
     get().showToast(`"${updated.name}" dipindahkan ke ${BANDUNG_REGION_LABELS[region]}.`, 'info');
   },
 
   deleteCustomLocation: async (id) => {
     await db.savedLocations.delete(id);
-    const savedLocations = await db.savedLocations.orderBy('createdAt').reverse().toArray();
-    set({ savedLocations });
+    await get().reloadForActiveOwner();
     get().showToast('Lokasi tersimpan dihapus.', 'info');
   },
 
   deleteActivity: async (id) => {
+    const owner = getActiveOwnerId();
     await db.activities.delete(id);
-    const activities = await db.activities.orderBy('startedAt').reverse().toArray();
-    set({ activities });
+    if (owner !== 'local') {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'activity', entityId: id, action: 'delete' });
+    }
+    await get().reloadForActiveOwner();
     get().showToast('Riwayat latihan dihapus.', 'info');
   },
 
@@ -794,17 +975,25 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   createTrainingPlan: async (input) => {
+    const owner = getActiveOwnerId();
+    const isOnlineSession = owner !== 'local';
     const existing = await db.trainingPlans.toArray();
     for (const p of existing) {
-      if (p.isActive) {
+      if (p.isActive && matchesOwner(p.ownerId, owner)) {
         await db.trainingPlans.put({ ...p, isActive: false });
       }
     }
-    const plan = generateTrainingPlan(input);
+    const plan: TrainingPlan = {
+      ...generateTrainingPlan(input),
+      ownerId: owner,
+      syncStatus: isOnlineSession ? 'pending' : 'local_only',
+    };
     await db.trainingPlans.put(plan);
-    const trainingPlans = await db.trainingPlans.orderBy('updatedAt').reverse().toArray();
-    set({ trainingPlans });
-    get().showToast(`Training Plan "${plan.name}" berhasil dibuat & disimpan offline!`, 'success');
+    if (isOnlineSession) {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'plan', entityId: plan.id, action: 'upsert' });
+    }
+    await get().reloadForActiveOwner();
+    get().showToast(`Training Plan "${plan.name}" berhasil dibuat & disimpan!`, 'success');
     return plan;
   },
 
@@ -1136,10 +1325,28 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     const state = get();
     const selectedRoute = state.routes.find((r) => r.id === state.selectedRouteId);
-    const startElev = selectedRoute?.points[0]?.elevationM ?? 0;
+    const spawn = pendingSpawnOverride;
+    pendingSpawnOverride = null;
+    const startDistM = spawn?.distanceM ?? 0;
+    const startSpeedKmh = spawn?.initialSpeedKmh ?? 0;
+    let speedMatchAssistSec = spawn?.assistRemainingSec ?? 0;
+    const assistTargetSpeedKmh = spawn?.targetSpeedKmh ?? 0;
+
+    const startState = selectedRoute ? getRouteStateAtDistance(selectedRoute, startDistM) : null;
+    const startElev = startState?.elevationM ?? selectedRoute?.points[0]?.elevationM ?? 0;
 
     powerWindowBuffer = [];
     lastCueKey = '';
+
+    // Automatically join public world room when starting a normal SIM/FreeRide ride while online
+    const onlineStart = useOnlineStore.getState();
+    if (onlineStart.sessionMode === 'online' && !onlineStart.activeRoomId && selectedRoute) {
+      void onlineStart.joinWorldRoom(
+        selectedRoute.id,
+        state.profile,
+        resolvePowerSensorSource(state.devices, state.assignments),
+      );
+    }
 
     set({
       rideStatus: 'running',
@@ -1149,7 +1356,10 @@ export const useAppStore = create<AppState>((set, get) => ({
       lastSavedActivityId: null,
       telemetry: {
         ...EMPTY_TELEMETRY,
+        distanceM: startDistM,
+        speedKmh: startSpeedKmh,
         elevationM: startElev,
+        gradePct: startState?.gradePct ?? 0,
         resistancePct: state.manualResistancePct,
       },
     });
@@ -1178,6 +1388,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       let elevationGainM = s.telemetry.elevationGainM;
       let lat: number | undefined;
       let lon: number | undefined;
+      let headingDeg = 0;
 
       const activeVisualRoute =
         s.rideMode === 'freeride' && s.freeRideRoute
@@ -1189,12 +1400,51 @@ export const useAppStore = create<AppState>((set, get) => ({
         gradePct = s.rideMode === 'resistance' ? 0 : rs.gradePct;
         lat = rs.lat;
         lon = rs.lon;
+        headingDeg = rs.headingDeg ?? 0;
         const prevElev = s.telemetry.elevationM;
         elevationM = rs.elevationM;
         if (elevationM > prevElev && s.telemetry.elapsedSec > 0) {
           elevationGainM += elevationM - prevElev;
         }
       }
+
+      // Compute synchronized wind & peloton drafting aerodynamics (offline or online)
+      const onlineSt = useOnlineStore.getState();
+      onlineSt.tickOfflineWind(nextElapsedSec);
+      const draftCandidates =
+        onlineSt.sessionMode === 'online' && onlineSt.wsState === 'connected'
+          ? [
+              ...onlineSt.onlineBots.map((b) => ({
+                id: b.uid,
+                distanceM: b.d,
+                laneOffsetM: b.lane,
+                speedKmh: b.v,
+              })),
+              ...onlineSt.onlineRiders
+                .filter((r) => r.uid !== onlineSt.user?.id)
+                .map((r) => ({
+                  id: r.uid,
+                  distanceM: r.d,
+                  laneOffsetM: r.lane,
+                  speedKmh: r.v,
+                })),
+            ]
+          : [];
+      const aero = evaluateAeroState({
+        speedKmh: s.telemetry.speedKmh,
+        cda: s.profile.cda,
+        riderWeightKg: s.profile.weightKg,
+        bikeWeightKg: s.profile.bikeWeightKg,
+        headingDeg,
+        wind: onlineSt.wind,
+        playerDistanceM: s.telemetry.distanceM,
+        playerLaneM: 1.12,
+        candidates: draftCandidates,
+        route: activeVisualRoute,
+        prevDraftFactor: onlineSt.liveAero.draftFactor,
+        dtSec: 1,
+      });
+      onlineSt.setLiveAero(aero);
 
       // Determine active trainer control
       if (s.rideMode === 'erg') {
@@ -1243,19 +1493,22 @@ export const useAppStore = create<AppState>((set, get) => ({
           }
         }
       } else if (s.rideMode === 'sim' || s.rideMode === 'freeride') {
-        const scaledGrade = gradePct * (s.profile.trainerDifficulty / 100);
+        const hybridBonus = s.profile.hybridAeroAssist !== false ? aero.effectiveGradeDeltaPct : 0;
+        const scaledGrade = (gradePct + hybridBonus) * (s.profile.trainerDifficulty / 100);
+        const effCw = Number((0.51 * (1 - aero.draftFactor)).toFixed(2));
         void sensorManager.sendSimParameters({
           gradePct: scaledGrade,
+          windSpeedMs: aero.headwindMs,
           crr: s.profile.crr,
-          cw: Number((0.5 * 1.225 * s.profile.cda * 2.5).toFixed(2)),
+          cw: effCw,
         });
       } else {
         // Manual Resistance mode
         void sensorManager.sendResistanceLevel(s.manualResistancePct);
       }
 
-      // Compute virtual speed from cycling physics
-      const speedKmh = stepVirtualSpeedKmh(
+      // Compute virtual speed from cycling physics (with live headwind/tailwind + peloton draft!)
+      let speedKmh = stepVirtualSpeedKmh(
         s.telemetry.speedKmh,
         {
           powerW,
@@ -1264,11 +1517,56 @@ export const useAppStore = create<AppState>((set, get) => ({
           bikeWeightKg: s.profile.bikeWeightKg,
           cda: s.profile.cda,
           crr: s.profile.crr,
+          headwindMs: aero.headwindMs,
+          draftFactor: aero.draftFactor,
         },
         1,
       );
 
+      // 5-second Peloton Teleport Speed-Match Assist (when rider is actively pedaling > 30 RPM)
+      if (speedMatchAssistSec > 0) {
+        speedMatchAssistSec -= 1;
+        if (cadenceRpm >= 30 && assistTargetSpeedKmh > 0) {
+          speedKmh = Number((speedKmh * 0.35 + assistTargetSpeedKmh * 0.65).toFixed(1));
+        }
+      }
+
+      // Group Ride "Keep Everyone Together" smooth rubber-banding when pedaling
+      if (onlineSt.groupKeepTogether && onlineSt.groupAvgSpeedKmh > 3 && cadenceRpm >= 30) {
+        speedKmh = Number((speedKmh * 0.45 + onlineSt.groupAvgSpeedKmh * 0.55).toFixed(1));
+      }
+
       const nextDistanceM = s.telemetry.distanceM + speedKmh / 3.6;
+
+      // Broadcast compact live telemetry & track live KOM segments using ACTUAL power sensor source!
+      const sensorSourceNow = resolvePowerSensorSource(s.devices, s.assignments);
+
+      onlineSt.sendLiveTelemetry({
+        d: Number(nextDistanceM.toFixed(1)),
+        v: speedKmh,
+        w: powerW,
+        wkg: Number((powerW / Math.max(35, s.profile.weightKg)).toFixed(2)),
+        rpm: cadenceRpm,
+        g: Number(gradePct.toFixed(1)),
+        lane: 1.12,
+        draft: aero.draftFactor,
+        lat,
+        lon,
+        hdg: headingDeg,
+      });
+
+      if (activeVisualRoute) {
+        onlineSt.trackLiveSegments({
+          routeId: activeVisualRoute.id,
+          distanceM: nextDistanceM,
+          elapsedRideSec: nextElapsedSec,
+          powerW,
+          hrBpm: heartRateBpm,
+          headwindMs: aero.headwindMs,
+          weightKg: s.profile.weightKg,
+          sensorSource: sensorSourceNow,
+        });
+      }
 
       const point: TelemetryPoint = {
         timestamp: now,
@@ -1284,6 +1582,8 @@ export const useAppStore = create<AppState>((set, get) => ({
         lat,
         lon,
         resistancePct: s.rideMode === 'resistance' ? s.manualResistancePct : undefined,
+        windSpeedKmh: onlineSt.wind.gustKmh,
+        draftFactor: aero.draftFactor,
       };
 
       set({
@@ -1302,6 +1602,13 @@ export const useAppStore = create<AppState>((set, get) => ({
           targetPowerW,
           resistancePct: s.manualResistancePct,
           elapsedSec: nextElapsedSec,
+          draftFactor: aero.draftFactor,
+          wattsSaved: aero.wattsSaved,
+          draftStatus: aero.status,
+          headwindMs: aero.headwindMs,
+          crosswindMs: aero.crosswindMs,
+          windSpeedKmh: onlineSt.wind.gustKmh,
+          windFromDeg: onlineSt.wind.fromDeg,
         },
         recordedPoints: [...s.recordedPoints, point],
       });
@@ -1349,6 +1656,9 @@ export const useAppStore = create<AppState>((set, get) => ({
             ? `SIM: ${activeRoute.name}`
             : 'Manual Resistance Ride';
 
+    const onlineNow = useOnlineStore.getState();
+    const sensorSource = resolvePowerSensorSource(state.devices, state.assignments);
+    const owner = getActiveOwnerId();
     const summary = summarizeActivity(state.recordedPoints, state.profile.ftp, state.profile.maxHr);
     const record: ActivityRecord = {
       id: `act-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
@@ -1363,10 +1673,20 @@ export const useAppStore = create<AppState>((set, get) => ({
       ftpAtRide: state.profile.ftp,
       summary,
       points: state.recordedPoints,
+      ownerId: owner,
+      sensorSource,
+      syncStatus: owner !== 'local' ? 'pending' : 'local_only',
     };
 
     await db.activities.put(record);
-    const activities = await db.activities.orderBy('startedAt').reverse().toArray();
+    if (owner !== 'local') {
+      await enqueueSyncMutation({ ownerId: owner, entityType: 'activity', entityId: record.id, action: 'upsert' });
+    }
+    onlineNow.resetLiveSegmentTracker();
+    void onlineNow.syncActivityIfOnline(record, state.profile);
+    const activities = (await db.activities.orderBy('startedAt').reverse().toArray()).filter((a) =>
+      matchesOwner(a.ownerId, owner),
+    );
 
     let planToastMsg: string | null = null;
     if (state.activePlanSession) {
@@ -1467,6 +1787,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       tickTimer = null;
     }
     powerWindowBuffer = [];
+    useOnlineStore.getState().resetLiveSegmentTracker();
     set({
       rideStatus: 'idle',
       startedAt: null,

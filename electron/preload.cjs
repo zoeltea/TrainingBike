@@ -22,4 +22,11 @@ contextBridge.exposeInMainWorld('trainingBikeDesktop', {
     testConnection: (params) => ipcRenderer.invoke('intervals:test-connection', params),
     uploadFit: (params) => ipcRenderer.invoke('intervals:upload-fit', params),
   },
+  auth: {
+    getCallbackUrl: () => ipcRenderer.invoke('auth:get-callback-url'),
+    startGoogleOAuth: (startUrl) => ipcRenderer.invoke('auth:start-google-oauth', startUrl),
+    saveRefreshToken: (token) => ipcRenderer.invoke('auth:save-refresh-token', token),
+    loadRefreshToken: () => ipcRenderer.invoke('auth:load-refresh-token'),
+    clearRefreshToken: () => ipcRenderer.invoke('auth:clear-refresh-token'),
+  },
 });

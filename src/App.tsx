@@ -1,7 +1,12 @@
 import { useEffect } from 'react';
 import { Layout } from './components/Layout';
 import { useAppStore } from './store/useAppStore';
+import { useOnlineStore } from './store/useOnlineStore';
+import { ModeSelectorScreen } from './pages/ModeSelectorScreen';
+import { AuthScreen } from './pages/AuthScreen';
+import { LocalMigrationModal } from './components/LocalMigrationModal';
 import { RidePage } from './pages/RidePage';
+import { OnlineHubPage } from './pages/OnlineHubPage';
 import { PlansPage } from './pages/PlansPage';
 import { WorkoutsPage } from './pages/WorkoutsPage';
 import { RoutesPage } from './pages/RoutesPage';
@@ -14,9 +19,18 @@ export function App() {
   const dbReady = useAppStore((s) => s.dbReady);
   const activeTab = useAppStore((s) => s.activeTab);
 
+  const bootstrapOnline = useOnlineStore((s) => s.bootstrap);
+  const entryState = useOnlineStore((s) => s.entryState);
+
   useEffect(() => {
     void init();
   }, [init]);
+
+  useEffect(() => {
+    if (dbReady) {
+      void bootstrapOnline();
+    }
+  }, [dbReady, bootstrapOnline]);
 
   if (!dbReady) {
     return (
@@ -31,15 +45,25 @@ export function App() {
     );
   }
 
+  // Gate before entering dashboard: Offline vs Online (auto-disabled when offline)
+  if (entryState === 'gate') {
+    return <ModeSelectorScreen />;
+  }
+  if (entryState === 'auth') {
+    return <AuthScreen />;
+  }
+
   return (
     <Layout>
       {activeTab === 'ride' && <RidePage />}
+      {activeTab === 'online' && <OnlineHubPage />}
       {activeTab === 'plans' && <PlansPage />}
       {activeTab === 'workouts' && <WorkoutsPage />}
       {activeTab === 'routes' && <RoutesPage />}
       {activeTab === 'sensors' && <SensorsPage />}
       {activeTab === 'history' && <HistoryPage />}
       {activeTab === 'profile' && <ProfilePage />}
+      <LocalMigrationModal />
     </Layout>
   );
 }

@@ -5,6 +5,7 @@ import {
   encodeFecBasicResistance,
   encodeFecTargetPower,
   encodeFecTrackResistance,
+  encodeFecWindResistance,
   encodeFtmsSimulationParameters,
   encodeFtmsTargetPower,
   encodeFtmsTargetResistance,
@@ -19,6 +20,10 @@ import {
   parseIndoorBikeData,
 } from '../ble/parsers';
 import { getRouteStateAtDistance, parseGpxToRoute, solveSpeedMs } from '../physics';
+import { computeDraftFactor, evaluateAeroState, projectWindComponents } from '../aerodynamics';
+import { buildOwnerScopedSyncPayload, uploadActivityTelemetry } from '../online/syncEngine';
+import { realtimeClient } from '../online/realtimeClient';
+import { resolvePowerSensorSource } from '../../store/useAppStore';
 import { calculateIntensityFactor, calculateNormalizedPower, calculateTSS, summarizeActivity } from '../analytics';
 import { estimateWorkoutMetrics, evaluateWorkoutAtTime, flattenWorkoutBlocks } from '../workout/engine';
 import { parseZwoToWorkout, workoutToZwo } from '../workout/zwo';
@@ -1035,5 +1040,275 @@ describe('Strava OAuth2 & GPS .FIT Upload Helpers', () => {
 
     const actMsg = decoded.find((m) => m.gmsg === 34)!;
     expect(actMsg.vals[5]).toBeGreaterThan(0); // local_timestamp
+  });
+});
+
+describe('Online Peloton Aerodynamics (Drafting, Headwind/Tailwind) & FE-C Page 50 Wind', () => {
+  it('computes 0% draft in front, higher shelter in single wheel, and max shelter (~44%) inside deep peloton', () => {
+    const front = computeDraftFactor({
+      playerDistanceM: 1000,
+      playerLaneM: 1.1,
+      candidates: [
+        { id: 'behind', distanceM: 995, laneOffsetM: 1.1 },
+      ],
+    });
+    expect(front.draftFactor).toBe(0);
+    expect(front.status).toBe('front');
+
+    const single = computeDraftFactor({
+      playerDistanceM: 1000,
+      playerLaneM: 1.1,
+      candidates: [
+        { id: 'lead', distanceM: 1002.2, laneOffsetM: 1.1 },
+      ],
+    });
+    expect(single.draftFactor).toBeGreaterThan(0.2);
+    expect(single.ridersAheadInCone).toBe(1);
+
+    const deepPack = computeDraftFactor({
+      playerDistanceM: 1000,
+      playerLaneM: 1.1,
+      candidates: [
+        { id: 'b1', distanceM: 1002.0, laneOffsetM: 1.0 },
+        { id: 'b2', distanceM: 1002.4, laneOffsetM: 1.6 },
+        { id: 'b3', distanceM: 1004.5, laneOffsetM: 0.9 },
+        { id: 'b4', distanceM: 1005.0, laneOffsetM: 1.5 },
+        { id: 'b5', distanceM: 1007.2, laneOffsetM: 1.1 },
+        { id: 'b6', distanceM: 1008.8, laneOffsetM: 1.2 },
+      ],
+    });
+    expect(deepPack.draftFactor).toBeGreaterThan(0.35);
+    expect(deepPack.draftFactor).toBeLessThanOrEqual(0.45);
+    expect(deepPack.ridersAheadInCone).toBeGreaterThanOrEqual(5);
+  });
+
+  it('slows rider in headwind, speeds up in tailwind, and saves significant watts when drafting', () => {
+    const calmSolo = solveSpeedMs({
+      powerW: 200, gradePct: 0, riderWeightKg: 70, bikeWeightKg: 8.5, cda: 0.32, crr: 0.004,
+    }) * 3.6;
+    const hwSolo = solveSpeedMs({
+      powerW: 200, gradePct: 0, riderWeightKg: 70, bikeWeightKg: 8.5, cda: 0.32, crr: 0.004, headwindMs: 20 / 3.6,
+    }) * 3.6;
+    const hwDraft = solveSpeedMs({
+      powerW: 200, gradePct: 0, riderWeightKg: 70, bikeWeightKg: 8.5, cda: 0.32, crr: 0.004, headwindMs: 20 / 3.6, draftFactor: 0.44,
+    }) * 3.6;
+    const twSolo = solveSpeedMs({
+      powerW: 200, gradePct: 0, riderWeightKg: 70, bikeWeightKg: 8.5, cda: 0.32, crr: 0.004, headwindMs: -20 / 3.6,
+    }) * 3.6;
+
+    expect(hwSolo).toBeLessThan(calmSolo - 5);
+    expect(hwDraft).toBeGreaterThan(hwSolo + 3);
+    expect(twSolo).toBeGreaterThan(calmSolo + 5);
+
+    const projHead = projectWindComponents({ speedKmh: 18, fromDeg: 0, gustKmh: 18, preset: 'moderate' }, 0);
+    expect(projHead.headwindMs).toBeCloseTo(5, 1);
+
+    const aero = evaluateAeroState({
+      speedKmh: 38,
+      cda: 0.32,
+      riderWeightKg: 70,
+      bikeWeightKg: 8.5,
+      headingDeg: 0,
+      wind: { speedKmh: 18, fromDeg: 0, gustKmh: 18, preset: 'moderate' },
+      playerDistanceM: 1000,
+      playerLaneM: 1.1,
+      candidates: [
+        { id: 'b1', distanceM: 1002.0, laneOffsetM: 1.1 },
+        { id: 'b2', distanceM: 1004.0, laneOffsetM: 1.2 },
+        { id: 'b3', distanceM: 1006.0, laneOffsetM: 1.0 },
+        { id: 'b4', distanceM: 1008.0, laneOffsetM: 1.1 },
+      ],
+      prevDraftFactor: 0.38,
+      dtSec: 1,
+    });
+    expect(aero.wattsSaved).toBeGreaterThan(60);
+    expect(aero.effectiveGradeDeltaPct).toBeGreaterThanOrEqual(-2.5);
+    expect(aero.effectiveGradeDeltaPct).toBeLessThanOrEqual(2.5);
+  });
+
+  it('encodes ANT+ FE-C Page 50 (0x32) wind resistance frame with valid XOR checksum', () => {
+    const frame = encodeFecWindResistance(0.32, 15, 0.35);
+    expect(frame.length).toBe(13);
+    expect(frame[0]).toBe(0xa4);
+    expect(frame[4]).toBe(0x32); // Page 50
+    expect(frame[9]).toBe(32); // 0.32 / 0.01
+    expect(frame[10]).toBe(142); // 15 + 127
+    expect(frame[11]).toBe(65); // (1 - 0.35) * 100
+    let xor = 0;
+    for (let i = 0; i < 12; i++) xor ^= frame[i];
+    expect(frame[12]).toBe(xor);
+  });
+});
+
+describe('Online Audit Regression Tests (P0 Cross-Account Isolation, Telemetry PUT, P1 Power Source)', () => {
+  it('strictly isolates owner-scoped sync payloads across local, Account A, and Account B for all 5 entity types', () => {
+    const baseProfile = {
+      id: 'default-rider',
+      name: 'Account B',
+      ftp: 230,
+      weightKg: 70,
+      bikeWeightKg: 8.5,
+      maxHr: 188,
+      restingHr: 56,
+      wheelCircumferenceMm: 2105,
+      cda: 0.32,
+      crr: 0.004,
+      defaultSmoothing: '3s' as const,
+      trainerDifficulty: 50,
+      audioCuesEnabled: true,
+      powerMatchEnabled: false,
+      updatedAt: 1000,
+    };
+
+    const dummySummary = {
+      durationSec: 600,
+      distanceM: 5000,
+      elevationGainM: 100,
+      avgPowerW: 200,
+      maxPowerW: 300,
+      normalizedPowerW: 205,
+      intensityFactor: 0.9,
+      tss: 15,
+      totalWorkKj: 120,
+      avgCadenceRpm: 88,
+      maxCadenceRpm: 100,
+      avgHrBpm: 145,
+      maxHrBpm: 165,
+      avgSpeedKmh: 30,
+      maxSpeedKmh: 40,
+      powerZoneSeconds: [0, 0, 0, 600, 0, 0, 0],
+      hrZoneSeconds: [0, 0, 600, 0, 0],
+    };
+
+    const res = buildOwnerScopedSyncPayload({
+      userId: 'user-B',
+      profile: baseProfile,
+      activities: [
+        { id: 'act-local', title: 'Local', mode: 'sim', startedAt: 1, endedAt: 2, ftpAtRide: 220, summary: dummySummary, points: [], ownerId: 'local', syncStatus: 'local_only' },
+        { id: 'act-A', title: 'Acc A', mode: 'sim', startedAt: 1, endedAt: 2, ftpAtRide: 220, summary: dummySummary, points: [], ownerId: 'user-A', syncStatus: 'pending' },
+        { id: 'act-B-synced', title: 'Acc B synced', mode: 'sim', startedAt: 1, endedAt: 2, ftpAtRide: 220, summary: dummySummary, points: [], ownerId: 'user-B', syncStatus: 'synced' },
+        { id: 'act-B-pending', title: 'Acc B pending', mode: 'sim', startedAt: 1, endedAt: 2, ftpAtRide: 220, summary: dummySummary, points: [], ownerId: 'user-B', syncStatus: 'pending' },
+      ],
+      routes: [
+        { id: 'rt-preset', name: 'Preset', description: '', isPreset: true, totalDistanceM: 1000, elevationGainM: 10, maxGradePct: 1, avgGradePct: 1, loopable: false, points: [], createdAt: 1 },
+        { id: 'rt-A', name: 'Route A', description: '', isPreset: false, totalDistanceM: 1000, elevationGainM: 10, maxGradePct: 1, avgGradePct: 1, loopable: false, points: [], ownerId: 'user-A', syncStatus: 'pending', createdAt: 1 },
+        { id: 'rt-B', name: 'Route B', description: '', isPreset: false, totalDistanceM: 1000, elevationGainM: 10, maxGradePct: 1, avgGradePct: 1, loopable: false, points: [], ownerId: 'user-B', syncStatus: 'pending', createdAt: 1 },
+      ],
+      savedLocations: [
+        { id: 'loc-local', name: 'Local Loc', region: 'timur', lat: -6.9, lon: 107.65, isCustom: true, ownerId: 'local', createdAt: 1 },
+        { id: 'loc-B', name: 'Loc B', region: 'timur', lat: -6.9, lon: 107.65, isCustom: true, ownerId: 'user-B', syncStatus: 'pending', createdAt: 1 },
+      ],
+      workouts: [
+        { id: 'wk-local', name: 'Local Wk', description: '', category: 'custom', isPreset: false, author: 'me', blocks: [], ownerId: 'local', syncStatus: 'local_only', createdAt: 1, updatedAt: 1 },
+        { id: 'wk-A', name: 'Wk A', description: '', category: 'custom', isPreset: false, author: 'A', blocks: [], ownerId: 'user-A', syncStatus: 'pending', createdAt: 1, updatedAt: 1 },
+        { id: 'wk-B', name: 'Wk B', description: '', category: 'custom', isPreset: false, author: 'B', blocks: [], ownerId: 'user-B', syncStatus: 'pending', createdAt: 1, updatedAt: 1 },
+      ],
+      trainingPlans: [
+        { id: 'pl-A', name: 'Plan A', focus: 'climbing', durationMonths: 1, daysPerWeek: 3, ftpTestType: 'ramp', startDateIso: '2026-01-01', startFtpW: 200, targetFtpW: 220, currentFtpW: 200, isActive: true, weeks: [], ftpHistory: [], ownerId: 'user-A', syncStatus: 'pending', createdAt: 1, updatedAt: 1 },
+        { id: 'pl-B', name: 'Plan B', focus: 'climbing', durationMonths: 1, daysPerWeek: 3, ftpTestType: 'ramp', startDateIso: '2026-01-01', startFtpW: 200, targetFtpW: 220, currentFtpW: 200, isActive: true, weeks: [], ftpHistory: [], ownerId: 'user-B', syncStatus: 'pending', createdAt: 1, updatedAt: 1 },
+      ],
+    });
+
+    expect(res.payload.activities.map((a) => a.id)).toEqual(['act-B-pending']);
+    expect(res.payload.customRoutes.map((r) => r.id)).toEqual(['rt-B']);
+    expect(res.payload.savedLocations.map((l) => l.id)).toEqual(['loc-B']);
+    expect(res.payload.workouts.map((w) => w.id)).toEqual(['wk-B']);
+    expect(res.payload.trainingPlans.map((p) => p.id)).toEqual(['pl-B']);
+  });
+
+  it('returns false when activity telemetry PUT returns HTTP 500 so activity stays pending', async () => {
+    const fakeAct = {
+      id: 'act-fail-500',
+      title: 'Test',
+      mode: 'sim' as const,
+      startedAt: 1,
+      endedAt: 2,
+      ftpAtRide: 220,
+      summary: {} as never,
+      points: [{ timestamp: 1, elapsedSec: 1, powerW: 200, cadenceRpm: 85, heartRateBpm: 140, speedKmh: 30, distanceM: 10, elevationM: 700, gradePct: 1 }],
+    };
+    const failFetch = (async () => new Response('err', { status: 500 })) as unknown as typeof fetch;
+    const okFetch = (async () => new Response('{"ok":true}', { status: 200 })) as unknown as typeof fetch;
+
+    expect(await uploadActivityTelemetry('tok', fakeAct, failFetch)).toBe(false);
+    expect(await uploadActivityTelemetry('tok', fakeAct, okFetch)).toBe(true);
+  });
+
+  it('classifies physical HR strap + mock power trainer as virtual_simulator (not ble_hardware)', () => {
+    const hrPlusMock = [
+      { id: 'hrm-1', name: 'A-tech HRM', transport: 'web-bluetooth' as const, capabilities: ['hrs' as const], connected: true, lastSeenAt: 1, readings: { heartRateBpm: 145 } },
+      { id: 'mock-1', name: 'Virtual Simulator', transport: 'mock' as const, capabilities: ['ftms' as const], connected: true, lastSeenAt: 1, readings: { powerW: 220 } },
+    ];
+    expect(
+      resolvePowerSensorSource(hrPlusMock, {
+        power: 'mock-1',
+        cadence: 'mock-1',
+        speed: 'mock-1',
+        heartRate: 'hrm-1',
+        controllable: 'mock-1',
+      }),
+    ).toBe('virtual_simulator');
+
+    const realTrainer = [
+      { id: 'hrm-1', name: 'A-tech HRM', transport: 'web-bluetooth' as const, capabilities: ['hrs' as const], connected: true, lastSeenAt: 1, readings: { heartRateBpm: 145 } },
+      { id: 'think-1', name: 'Think X501', transport: 'web-bluetooth' as const, capabilities: ['ftms' as const], connected: true, lastSeenAt: 1, readings: { powerW: 220 } },
+    ];
+    expect(
+      resolvePowerSensorSource(realTrainer, {
+        power: 'think-1',
+        cadence: 'think-1',
+        speed: 'think-1',
+        heartRate: 'hrm-1',
+        controllable: 'think-1',
+      }),
+    ).toBe('ble_hardware');
+  });
+
+  it('keeps room intact on sudden offline drop and immediately triggers reconnect when online returns', () => {
+    const states: string[] = [];
+    const origWS = globalThis.WebSocket;
+    let openedUrls: string[] = [];
+    class FakeWebSocket {
+      static OPEN = 1;
+      readyState = 1;
+      onopen: (() => void) | null = null;
+      onmessage: ((ev: { data: string }) => void) | null = null;
+      onclose: (() => void) | null = null;
+      onerror: (() => void) | null = null;
+      sent: string[] = [];
+      constructor(url: string) {
+        openedUrls.push(url);
+      }
+      send(data: string) {
+        this.sent.push(data);
+      }
+      close() {
+        this.readyState = 3;
+      }
+    }
+    (globalThis as unknown as { WebSocket: unknown }).WebSocket = FakeWebSocket;
+    try {
+      realtimeClient.connect({
+        token: 'jwt-1',
+        roomId: 'peloton:pacer-25',
+        joinProfile: { name: 'Arya', jersey: '#f05423', bike: '#111', weightKg: 70, src: 'ble_hardware' },
+        callbacks: { onStateChange: (s) => states.push(s) },
+      });
+      realtimeClient.sendTelemetry({ d: 4520, v: 33.4, w: 205, wkg: 2.93, rpm: 88, g: 1.5, lane: 1.12, draft: 0.35 });
+
+      // Simulate sudden internet drop mid-ride
+      realtimeClient.handleBrowserOffline();
+      expect(realtimeClient.getRoomId()).toBe('peloton:pacer-25');
+      expect(realtimeClient.getState()).toBe('reconnecting');
+
+      // Simulate internet coming back immediately
+      realtimeClient.triggerImmediateReconnect();
+      expect(openedUrls.length).toBeGreaterThanOrEqual(2);
+      expect(openedUrls[openedUrls.length - 1]).toContain('room=peloton%3Apacer-25');
+      expect(states).toContain('reconnecting');
+    } finally {
+      realtimeClient.disconnect();
+      (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
+    }
   });
 });

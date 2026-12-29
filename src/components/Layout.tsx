@@ -4,6 +4,7 @@ import {
   CalendarRange,
   Dumbbell,
   Gauge,
+  Globe,
   History,
   Mountain,
   User,
@@ -11,10 +12,12 @@ import {
   WifiOff,
 } from 'lucide-react';
 import { useAppStore, type AppTab } from '../store/useAppStore';
+import { useOnlineStore } from '../store/useOnlineStore';
 import { ElectronBlePickerModal } from './ElectronBlePickerModal';
 
 const NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string; icon: typeof Gauge }> = [
   { id: 'ride', label: 'Cockpit', mobileLabel: 'Ride', icon: Gauge },
+  { id: 'online', label: 'Peloton / Online', mobileLabel: 'Live', icon: Globe },
   { id: 'plans', label: 'Plans', mobileLabel: 'Plans', icon: CalendarRange },
   { id: 'workouts', label: 'Workouts', mobileLabel: 'Workout', icon: Dumbbell },
   { id: 'routes', label: 'SIM Routes', mobileLabel: 'Routes', icon: Mountain },
@@ -48,6 +51,20 @@ export function Layout({ children }: { children: ReactNode }) {
   const lastCommandLabel = useAppStore((s) => s.lastCommandLabel);
   const toast = useAppStore((s) => s.toast);
   const clearToast = useAppStore((s) => s.clearToast);
+  const showToast = useAppStore((s) => s.showToast);
+
+  const sessionMode = useOnlineStore((s) => s.sessionMode);
+  const onlineUser = useOnlineStore((s) => s.user);
+  const wsState = useOnlineStore((s) => s.wsState);
+  const backToGate = useOnlineStore((s) => s.backToGate);
+
+  const handleSwitchMode = () => {
+    if (rideStatus !== 'idle') {
+      showToast('Selesaikan atau hentikan sesi bersepeda sebelum berpindah mode.', 'info');
+      return;
+    }
+    backToGate();
+  };
 
   const connectedCount = devices.filter((d) => d.connected).length;
 
@@ -115,15 +132,26 @@ export function Layout({ children }: { children: ReactNode }) {
             </span>
           </div>
 
-          <div className="flex items-center justify-between">
+          <button
+            type="button"
+            onClick={handleSwitchMode}
+            title={rideStatus !== 'idle' ? 'Terkunci saat sesi aktif' : 'Klik untuk kembali ke pilihan Offline / Online'}
+            className="w-full flex items-center justify-between hover:text-[#f4f4f2] transition-colors cursor-pointer"
+          >
             <span className="flex items-center gap-1.5 text-[#8c919a]">
-              {isOnline ? <Wifi className="w-3.5 h-3.5" /> : <WifiOff className="w-3.5 h-3.5 text-amber-400" />}
-              Data
+              {sessionMode === 'online' ? (
+                <Wifi className={`w-3.5 h-3.5 ${wsState === 'reconnecting' ? 'text-amber-400' : 'text-emerald-400'}`} />
+              ) : isOnline ? (
+                <WifiOff className="w-3.5 h-3.5 text-[#8c919a]" />
+              ) : (
+                <WifiOff className="w-3.5 h-3.5 text-amber-400" />
+              )}
+              Mode
             </span>
-            <span className={isOnline ? 'text-[#8c919a]' : 'text-amber-400'}>
-              {isOnline ? 'Local Ready' : 'Offline'}
+            <span className={sessionMode === 'online' ? 'text-emerald-300 truncate max-w-[115px]' : 'text-amber-300'}>
+              {sessionMode === 'online' ? onlineUser?.displayName || 'Online' : 'Offline'}
             </span>
-          </div>
+          </button>
 
           {lastCommandLabel !== 'Idle' && (
             <div className="pt-2 border-t border-white/[0.06] text-[10px] text-[#8c919a] truncate">
@@ -162,7 +190,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111316] border-t border-white/[0.08] px-1 py-1.5 grid grid-cols-7">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111316] border-t border-white/[0.08] px-1 py-1.5 grid grid-cols-8">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

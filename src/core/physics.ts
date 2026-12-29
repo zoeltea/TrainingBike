@@ -11,21 +11,24 @@ export interface PhysicsParams {
   bikeWeightKg: number;
   cda: number; // m^2 (typically 0.30 - 0.36)
   crr: number; // rolling resistance (typically 0.004)
-  headwindMs?: number; // m/s, positive = headwind
+  headwindMs?: number; // m/s, positive = headwind, negative = tailwind
+  draftFactor?: number; // 0.0 (breaking wind at front) .. 0.45 (deep peloton)
 }
 
 /**
  * Compute required wheel power (W) to sustain speed v (m/s) on a given grade.
- * P = (0.5 * rho * CdA * (v + v_wind)^2 + m*g*(Crr*cos(theta) + sin(theta))) * v
+ * P = (0.5 * rho * CdA * (1 - draftFactor) * (v + v_wind)^2 + m*g*(Crr*cos(theta) + sin(theta))) * v
  */
 export function computePowerForSpeed(speedMs: number, params: Omit<PhysicsParams, 'powerW'>): number {
   const totalMass = Math.max(30, params.riderWeightKg + params.bikeWeightKg);
   const gradeRatio = params.gradePct / 100;
   const theta = Math.atan(gradeRatio);
   const headwind = params.headwindMs ?? 0;
+  const draft = Math.max(0, Math.min(0.45, params.draftFactor ?? 0));
+  const cdaEff = params.cda * (1 - draft);
 
   const vRel = speedMs + headwind;
-  const fAero = 0.5 * AIR_DENSITY_SEA_LEVEL * params.cda * vRel * Math.abs(vRel);
+  const fAero = 0.5 * AIR_DENSITY_SEA_LEVEL * cdaEff * vRel * Math.abs(vRel);
   const fRolling = totalMass * GRAVITY * params.crr * Math.cos(theta);
   const fGravity = totalMass * GRAVITY * Math.sin(theta);
 

@@ -15,6 +15,8 @@ import {
   type BotPeloton3D,
   type NearbyRiderEntry,
 } from './botPeloton3d';
+import { createRemoteRiders3D, type RemoteRiders3D } from './remoteRiders3d';
+import { useOnlineStore } from '../../store/useOnlineStore';
 import { computeRightHandedForwardBasis } from './kinematics';
 import { getPowerZoneForWatts } from '../zones';
 
@@ -75,6 +77,7 @@ export class World3DEngine {
   private road: Road3DVisual | null = null;
   private env: Environment3D | null = null;
   private bots: BotPeloton3D | null = null;
+  private remoteRiders: RemoteRiders3D | null = null;
   private onNearbyRiders?: (entries: NearbyRiderEntry[]) => void;
   private lastNearbyEmitSec = -10;
   private activeRouteId = '';
@@ -223,6 +226,13 @@ export class World3DEngine {
     );
     this.scene.add(this.bots.group);
 
+    if (this.remoteRiders) {
+      this.scene.remove(this.remoteRiders.group);
+      this.remoteRiders.dispose();
+    }
+    this.remoteRiders = createRemoteRiders3D(this.isSoftwareGl ? 'low' : this.config.quality);
+    this.scene.add(this.remoteRiders.group);
+
     this.visualDistanceM = this.telemetry.distanceM;
     this.lastTelemetryDistM = this.telemetry.distanceM;
     this.lastTelemetryRecvMs = performance.now();
@@ -273,6 +283,7 @@ export class World3DEngine {
     }
     if (patch.quality && patch.quality !== prevQuality) {
       this.applyQuality(this.config.quality);
+      this.remoteRiders?.setQuality(this.isSoftwareGl ? 'low' : this.config.quality);
     }
     if (
       (patch.botDensity && patch.botDensity !== prevBots) ||
@@ -442,29 +453,110 @@ export class World3DEngine {
     this.road.updateChevrons(this.visualDistanceM, this.elapsedSec);
     this.env.updateCenter(riderX, riderY, riderZ);
 
-    // Update AI Bot Peloton & Pacer Bots (always alive on the road!)
-    if (this.bots) {
-      this.bots.update({
+    // In Online Mode inside an active room: keep remote riders renderer active even while reconnecting
+    // so stale remote riders smoothly fade out (4s-8s) instead of jolting to offline AI bots!
+    const onlineState = useOnlineStore.getState();
+    const inOnlineRoom = onlineState.sessionMode === 'online' && Boolean(onlineState.activeRoomId);
+    const hasLiveFeed =
+      inOnlineRoom &&
+      onlineState.wsState === 'connected' &&
+      (onlineState.onlineBots.length > 0 || onlineState.onlineRiders.length > 0);
+
+    if (this.remoteRiders) {
+      if (hasLiveFeed) {
+        this.remoteRiders.syncFromServer(
+          onlineState.onlineBots,
+          onlineState.onlineRiders,
+          onlineState.user?.id,
+        );
+      } else if (!inOnlineRoom) {
+        this.remoteRiders.syncFromServer([], [], undefined);
+      }
+      // Note: while inOnlineRoom && wsState === 'reconnecting', we do NOT wipe entries immediately;
+      // remoteRiders.update() smoothly dead-reckons & fades out stale riders (4s..8s) until reconnect!
+      this.remoteRiders.update({
         dtSec,
-        elapsedSec: this.elapsedSec,
-        playerDistanceM: this.visualDistanceM,
-        playerLaneM: laneOffset,
-        isNight: this.config.timeOfDay === 'night',
         road: this.road,
+        playerDistanceM: this.visualDistanceM,
+        isNight: this.config.timeOfDay === 'night',
+        windHeadwindMs: onlineState.liveAero.headwindMs,
+        windCrosswindMs: onlineState.liveAero.crosswindMs,
       });
+    }
+
+    if (this.bots) {
+      this.bots.group.visible = !inOnlineRoom;
+      if (!inOnlineRoom) {
+        this.bots.update({
+          dtSec,
+          elapsedSec: this.elapsedSec,
+          playerDistanceM: this.visualDistanceM,
+          playerLaneM: laneOffset,
+          isNight: this.config.timeOfDay === 'night',
+          road: this.road,
+        });
+      }
 
       // Emit nearby riders snapshot at ~2 Hz for HUD leaderboard without React churn
       if (this.onNearbyRiders && this.elapsedSec - this.lastNearbyEmitSec >= 0.45) {
         this.lastNearbyEmitSec = this.elapsedSec;
-        const nearby = this.bots.getNearbyRiders({
-          name: this.config.riderName || 'You',
-          distanceM: this.visualDistanceM,
-          speedKmh: this.smoothSpeedKmh,
-          powerW: this.smoothPowerW,
-          weightKg: this.config.weightKg ?? 70,
-          jerseyColor: this.config.jerseyColor,
-        });
-        this.onNearbyRiders(nearby);
+        if (inOnlineRoom) {
+          const merged: NearbyRiderEntry[] = [
+            {
+              id: 'player',
+              name: this.config.riderName || 'You',
+              role: 'player' as const,
+              isPlayer: true,
+              deltaM: 0,
+              gapSec: 0,
+              wPerKg: this.smoothPowerW / Math.max(35, this.config.weightKg ?? 70),
+              jerseyColor: this.config.jerseyColor,
+            },
+            ...(hasLiveFeed
+              ? [
+                  ...onlineState.onlineBots.map((b) => ({
+                    id: b.uid,
+                    name: b.name,
+                    role: (b.role === 'pacer' ? 'pacer' : 'rider') as NearbyRiderEntry['role'],
+                    isPlayer: false,
+                    deltaM: Math.round(b.d - this.visualDistanceM),
+                    gapSec: Number(
+                      ((b.d - this.visualDistanceM) / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1),
+                    ),
+                    wPerKg: b.wkg,
+                    jerseyColor: b.jersey,
+                  })),
+                  ...onlineState.onlineRiders
+                    .filter((r) => r.uid !== onlineState.user?.id)
+                    .map((r) => ({
+                      id: r.uid,
+                      name: r.name,
+                      role: 'rider' as NearbyRiderEntry['role'],
+                      isPlayer: false,
+                      deltaM: Math.round(r.d - this.visualDistanceM),
+                      gapSec: Number(
+                        ((r.d - this.visualDistanceM) / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1),
+                      ),
+                      wPerKg: r.wkg,
+                      jerseyColor: r.jersey,
+                    })),
+                ]
+              : []),
+          ]
+            .sort((a, b) => b.deltaM - a.deltaM)
+            .slice(0, 12);
+          this.onNearbyRiders(merged);
+        } else {
+          const nearby = this.bots.getNearbyRiders({
+            name: this.config.riderName || 'You',
+            distanceM: this.visualDistanceM,
+            speedKmh: this.smoothSpeedKmh,
+            powerW: this.smoothPowerW,
+            weightKg: this.config.weightKg ?? 70,
+            jerseyColor: this.config.jerseyColor,
+          });
+          this.onNearbyRiders(nearby);
+        }
       }
     }
 
@@ -630,6 +722,7 @@ export class World3DEngine {
     this.road?.dispose();
     this.env?.dispose();
     this.bots?.dispose();
+    this.remoteRiders?.dispose();
     this.cyclist.dispose();
     this.envRenderTarget?.dispose();
     this.renderer.dispose();
