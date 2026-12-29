@@ -317,7 +317,9 @@ export class SensorManager {
     if (!transport) return;
 
     const roundedGrade = Number(params.gradePct.toFixed(1));
-    const sig = `sim:${roundedGrade}`;
+    const roundedWind = Number((params.windSpeedMs ?? 0).toFixed(1));
+    const roundedCw = Number((params.cw ?? 0.51).toFixed(2));
+    const sig = `sim:${roundedGrade}:${roundedWind}:${roundedCw}`;
     const now = Date.now();
     if (!options?.force && sig === this.lastSentSignature && now - this.lastControlSentAt < 2000) {
       return;
@@ -328,10 +330,13 @@ export class SensorManager {
 
     this.lastSentSignature = sig;
     this.lastControlSentAt = now;
-    this.lastCommandLabel = `SIM ${roundedGrade >= 0 ? '+' : ''}${roundedGrade.toFixed(1)}%`;
+    const windSuffix = Math.abs(roundedWind) >= 0.3 ? ` · W${roundedWind > 0 ? '+' : ''}${roundedWind.toFixed(1)}` : '';
+    this.lastCommandLabel = `SIM ${roundedGrade >= 0 ? '+' : ''}${roundedGrade.toFixed(1)}%${windSuffix}`;
     await transport.setSimulationParameters(trainerId, {
       ...params,
       gradePct: roundedGrade,
+      windSpeedMs: roundedWind,
+      cw: roundedCw,
     });
     this.emit();
   }

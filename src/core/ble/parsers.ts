@@ -443,6 +443,21 @@ export function encodeFecTargetPower(watts: number): Uint8Array {
   return buildFecFrame([0x31, 0xff, 0xff, 0xff, 0xff, 0xff, raw & 0xff, (raw >> 8) & 0xff]);
 }
 
+/** FE-C Page 50 (0x32): Wind Resistance (wind speed, drafting factor 0..1, wind coeff kg/m) */
+export function encodeFecWindResistance(
+  cwKgPerM = 0.51,
+  windSpeedKmh = 0,
+  draftingFactor = 0,
+): Uint8Array {
+  const coeffRaw = Math.max(0, Math.min(254, Math.round(cwKgPerM / 0.01)));
+  // FE-C wind speed offset +127 km/h (-127..+127 km/h, 1 km/h resolution)
+  const windRaw = Math.max(0, Math.min(254, Math.round(windSpeedKmh + 127)));
+  // FE-C drafting factor: 1.00 = solo (no draft), 0.55 = max peloton shelter (0.01 resolution)
+  const draftRatio = Math.max(0.5, Math.min(1.0, 1 - draftingFactor));
+  const draftRaw = Math.round(draftRatio / 0.01);
+  return buildFecFrame([0x32, 0xff, 0xff, 0xff, 0xff, coeffRaw, windRaw, draftRaw]);
+}
+
 /** FE-C Page 51 (0x33): Track Resistance (SIM Mode), grade -200..+200% at 0.01% resolution */
 export function encodeFecTrackResistance(gradePct: number, crr = 0.004): Uint8Array {
   const clampedGrade = Math.max(-25, Math.min(25, gradePct));

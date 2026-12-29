@@ -22,6 +22,7 @@ import {
   Square,
   Sun,
   Sunrise,
+  ThumbsUp,
   TrendingUp,
   Users,
 } from 'lucide-react';
@@ -49,6 +50,8 @@ import { CyclistScene3D } from './CyclistScene3D';
 import { RouteMapView } from './RouteMapView';
 import { ElevationChart } from './ElevationChart';
 import { WorkoutChart } from './WorkoutChart';
+import { LiveAeroHud } from './LiveAeroHud';
+import { useOnlineStore } from '../store/useOnlineStore';
 
 interface ImmersiveCockpit3DProps {
   profile: RiderProfile;
@@ -143,10 +146,13 @@ export function ImmersiveCockpit3D({
   );
   const [showNearbyPanel, setShowNearbyPanel] = useState(true);
   const [nearbyRiders, setNearbyRiders] = useState<NearbyRiderEntry[]>([]);
+  const onlineSessionMode = useOnlineStore((s) => s.sessionMode);
+  const sendRideOn = useOnlineStore((s) => s.sendRideOn);
 
   const quality: GraphicsQuality = profile.graphicsQuality ?? 'medium';
   const timeOfDay: WorldTimeOfDay = profile.worldTimeOfDay ?? 'morning';
   const botDensity: BotPelotonDensity = profile.botDensity ?? 'medium';
+  const showNearbyToggle = botDensity !== 'off' || onlineSessionMode === 'online';
   const jerseyColor = profile.jerseyColor ?? '#f05423';
   const bikeColor = profile.bikeColor ?? '#1b1d22';
 
@@ -308,6 +314,9 @@ export function ImmersiveCockpit3D({
         </div>
       </div>
 
+      {/* Real-time Peloton Drafting & Wind Compass HUD */}
+      <LiveAeroHud headingDeg={routeState.headingDeg ?? 0} />
+
       {/* Active ERG Workout Strip */}
       {rideMode === 'erg' && workoutSnap && workoutSnap.currentSegment && (() => {
         const seg = workoutSnap.currentSegment;
@@ -429,7 +438,7 @@ export function ImmersiveCockpit3D({
         </>
       )}
 
-      {showMapButton && hudVisible && botDensity !== 'off' && (
+      {showMapButton && hudVisible && showNearbyToggle && (
         <button
           onClick={() => setShowNearbyPanel((v) => !v)}
           className={`px-2 py-1.5 rounded-lg border text-[11px] font-medium inline-flex items-center gap-1 cursor-pointer transition-colors shadow-lg ${
@@ -483,53 +492,67 @@ export function ImmersiveCockpit3D({
     </div>
   );
 
-  // Reusable Zwift-style "Riders Nearby" live gap leaderboard
+  // Reusable Zwift-style "Riders Nearby" live gap leaderboard (+ Ride On button for online humans)
   const renderNearbyCard = () => {
-    if (botDensity === 'off' || !showNearbyPanel || nearbyRiders.length === 0) return null;
+    if (!showNearbyToggle || !showNearbyPanel || nearbyRiders.length === 0) return null;
+    const isOnlineRoom = onlineSessionMode === 'online';
     return (
       <div className="w-full rounded-lg bg-[#101215]/90 border border-white/10 overflow-hidden shadow-xl pointer-events-auto">
         <div className="px-2.5 py-1 border-b border-white/[0.07] flex items-center justify-between text-[9px] font-mono uppercase tracking-[0.12em] text-[#8c919a]">
           <span className="inline-flex items-center gap-1">
             <Users className="w-3 h-3 text-[#f05423]" /> Riders Nearby
           </span>
-          <span>{nearbyRiders.length - 1} bots</span>
+          <span>{nearbyRiders.length - 1} {isOnlineRoom ? 'riders' : 'bots'}</span>
         </div>
         <div className="divide-y divide-white/[0.05] text-[10px]">
-          {nearbyRiders.map((r) => (
-            <div
-              key={r.id}
-              className={`px-2.5 py-1 flex items-center justify-between gap-1.5 ${
-                r.isPlayer ? 'bg-[#f05423]/18 text-[#f4f4f2] font-semibold' : 'text-[#c7cbd1]'
-              }`}
-            >
-              <div className="flex items-center gap-1.5 min-w-0">
-                <span
-                  className="w-2 h-2 rounded-full shrink-0"
-                  style={{ backgroundColor: r.jerseyColor }}
-                />
-                <span className="truncate">
-                  {r.role === 'pacer' ? '⚡ ' : ''}
-                  {r.isPlayer ? `${r.name} (You)` : r.name}
-                </span>
+          {nearbyRiders.map((r) => {
+            const canRideOn = isOnlineRoom && !r.isPlayer && !r.id.startsWith('bot-');
+            return (
+              <div
+                key={r.id}
+                className={`px-2.5 py-1 flex items-center justify-between gap-1.5 ${
+                  r.isPlayer ? 'bg-[#f05423]/18 text-[#f4f4f2] font-semibold' : 'text-[#c7cbd1]'
+                }`}
+              >
+                <div className="flex items-center gap-1.5 min-w-0">
+                  <span
+                    className="w-2 h-2 rounded-full shrink-0"
+                    style={{ backgroundColor: r.jerseyColor }}
+                  />
+                  <span className="truncate">
+                    {r.role === 'pacer' ? '⚡ ' : ''}
+                    {r.isPlayer ? `${r.name} (You)` : r.name}
+                  </span>
+                </div>
+                <div className="flex items-center gap-1.5 font-mono tabular-nums shrink-0 text-[9.5px]">
+                  <span className={r.role === 'pacer' ? 'text-amber-400' : 'text-[#8c919a]'}>
+                    {r.wPerKg.toFixed(1)}
+                  </span>
+                  <span
+                    className={`min-w-[34px] text-right ${
+                      r.isPlayer
+                        ? 'text-[#f05423]'
+                        : r.deltaM > 0
+                          ? 'text-emerald-400'
+                          : 'text-sky-400'
+                    }`}
+                  >
+                    {r.isPlayer ? 'NOW' : `${r.deltaM > 0 ? '+' : ''}${r.deltaM}m`}
+                  </span>
+                  {canRideOn && (
+                    <button
+                      type="button"
+                      onClick={() => sendRideOn(r.id)}
+                      className="p-0.5 rounded hover:bg-sky-500/20 text-sky-300 cursor-pointer"
+                      title={`Beri Ride On ke ${r.name}`}
+                    >
+                      <ThumbsUp className="w-3 h-3" />
+                    </button>
+                  )}
+                </div>
               </div>
-              <div className="flex items-center gap-2 font-mono tabular-nums shrink-0 text-[9.5px]">
-                <span className={r.role === 'pacer' ? 'text-amber-400' : 'text-[#8c919a]'}>
-                  {r.wPerKg.toFixed(1)}
-                </span>
-                <span
-                  className={`min-w-[36px] text-right ${
-                    r.isPlayer
-                      ? 'text-[#f05423]'
-                      : r.deltaM > 0
-                        ? 'text-emerald-400'
-                        : 'text-sky-400'
-                  }`}
-                >
-                  {r.isPlayer ? 'NOW' : `${r.deltaM > 0 ? '+' : ''}${r.deltaM}m`}
-                </span>
-              </div>
-            </div>
-          ))}
+            );
+          })}
         </div>
       </div>
     );

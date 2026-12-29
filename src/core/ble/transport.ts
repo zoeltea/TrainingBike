@@ -11,6 +11,7 @@ import {
   encodeFecBasicResistance,
   encodeFecTargetPower,
   encodeFecTrackResistance,
+  encodeFecWindResistance,
   encodeFtmsRequestControl,
   encodeFtmsSimulationParameters,
   encodeFtmsStartOrResume,
@@ -554,6 +555,15 @@ export class WebBluetoothTransport implements IBleTransport {
     if (rec.controlProtocol === 'ftms' && rec.ftmsControlPoint) {
       await this.enqueueWrite(deviceId, rec.ftmsControlPoint, encodeFtmsSimulationParameters(params));
     } else if (rec.controlProtocol === 'fec' && rec.fecTxChar) {
+      if (params.windSpeedMs !== undefined || params.cw !== undefined) {
+        const draftRatio = Math.max(0, Math.min(0.45, 1 - (params.cw ?? 0.51) / 0.51));
+        await this.enqueueWrite(
+          deviceId,
+          rec.fecTxChar,
+          encodeFecWindResistance(params.cw ?? 0.51, (params.windSpeedMs ?? 0) * 3.6, draftRatio),
+          false,
+        );
+      }
       await this.enqueueWrite(
         deviceId,
         rec.fecTxChar,

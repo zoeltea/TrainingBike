@@ -1,0 +1,54 @@
+services:
+  postgres:
+    image: postgres:16-alpine
+    restart: unless-stopped
+    environment:
+      POSTGRES_USER: ${POSTGRES_USER:-trainingbike}
+      POSTGRES_PASSWORD: ${POSTGRES_PASSWORD:?Set POSTGRES_PASSWORD in env file}
+      POSTGRES_DB: ${POSTGRES_DB:-trainingbike}
+    command: >
+      postgres
+      -c shared_buffers=128MB
+      -c effective_cache_size=256MB
+      -c work_mem=4MB
+      -c maintenance_work_mem=32MB
+      -c max_connections=50
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${POSTGRES_USER:-trainingbike}"]
+      interval: 10s
+      timeout: 3s
+      retries: 5
+    mem_limit: 256m
+
+  trainingbike-api:
+    build: .
+    restart: unless-stopped
+    depends_on:
+      postgres:
+        condition: service_healthy
+    environment:
+      HOST: "0.0.0.0"
+      PORT: "8080"
+      GOMEMLIMIT: "256MiB"
+      GOGC: "75"
+      MAX_ARGON2_CONCURRENCY: "4"
+      DATA_DIR: "/app/data"
+      DATABASE_URL: "postgres://${POSTGRES_USER:-trainingbike}:${POSTGRES_PASSWORD}@postgres:5432/${POSTGRES_DB:-trainingbike}?sslmode=disable"
+      JWT_SECRET: ${JWT_SECRET:?Set JWT_SECRET in env file}
+      APP_BASE_URL: ${APP_BASE_URL:-http://localhost:5173}
+      PUBLIC_API_URL: ${PUBLIC_API_URL:-http://localhost:8080}
+      ALLOWED_ORIGINS: ${ALLOWED_ORIGINS:-http://localhost:5173,http://127.0.0.1:5173,http://127.0.0.1:17421}
+      GOOGLE_CLIENT_ID: ${GOOGLE_CLIENT_ID:-}
+      GOOGLE_CLIENT_SECRET: ${GOOGLE_CLIENT_SECRET:-}
+      GOOGLE_REDIRECT_URI: ${GOOGLE_REDIRECT_URI:-http://localhost:8080/api/v1/auth/google/callback}
+    volumes:
+      - appdata:/app/data
+    ports:
+      - "127.0.0.1:8080:8080"
+    mem_limit: 384m
+
+volumes:
+  pgdata:
+  appdata:

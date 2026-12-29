@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -28,6 +28,7 @@ let staticServer = null;
 let activeServerPort = PREFERRED_PORT;
 let pendingBluetoothCallback = null;
 let pendingStravaOAuth = null;
+let pendingGoogleOAuth = null;
 
 function resolveBluetoothSelection(deviceId) {
   if (pendingBluetoothCallback) {
@@ -51,6 +52,38 @@ function startOfflineStaticServer() {
     const server = http.createServer((req, res) => {
       const parsedUrl = new URL(req.url || '/', `http://localhost:${activeServerPort}`);
       const urlPath = parsedUrl.pathname;
+
+      // Built-in Google OAuth2 PKCE loopback callback handler (http://127.0.0.1:17421/auth/callback)
+      if (urlPath === '/auth/callback') {
+        const authCode = parsedUrl.searchParams.get('auth_code');
+        const errParam = parsedUrl.searchParams.get('error');
+
+        if (pendingGoogleOAuth) {
+          const pending = pendingGoogleOAuth;
+          pendingGoogleOAuth = null;
+          clearTimeout(pending.timer);
+          if (authCode) {
+            pending.resolve({ authCode });
+          } else {
+            pending.reject(new Error(errParam ? `Login Google dibatalkan (${errParam})` : 'Kode otorisasi Google tidak ditemukan'));
+          }
+        }
+
+        if (mainWindow && !mainWindow.isDestroyed()) {
+          if (mainWindow.isMinimized()) mainWindow.restore();
+          mainWindow.focus();
+        }
+
+        res.writeHead(200, { 'Content-Type': 'text/html; charset=utf-8' });
+        res.end(`<!doctype html><html><head><meta charset="utf-8"><title>TrainingBike × Google Login</title>
+<style>body{margin:0;min-height:100vh;display:flex;align-items:center;justify-content:center;background:#0c0d0f;color:#f4f4f2;font-family:system-ui,-apple-system,sans-serif;}
+.card{max-width:420px;padding:28px;border-radius:14px;background:#131518;border:1px solid rgba(255,255,255,0.1);text-align:center;}
+.dot{width:46px;height:46px;border-radius:999px;margin:0 auto 14px;display:flex;align-items:center;justify-content:center;background:${authCode ? '#10b981' : '#ef4444'};font-size:22px;font-weight:700;}
+p{color:#9ca3af;font-size:14px;line-height:1.5;}</style></head>
+<body><div class="card"><div class="dot">${authCode ? '✓' : '!'}</div><h2>${authCode ? 'Login Google Berhasil!' : 'Login Dibatalkan'}</h2>
+<p>${authCode ? 'Silakan tutup tab browser ini dan kembali ke aplikasi TrainingBike Desktop.' : 'Login Google tidak selesai. Silakan coba lagi dari TrainingBike.'}</p></div></body></html>`);
+        return;
+      }
 
       // Built-in Strava OAuth2 loopback callback handler (http://localhost:17421/strava/callback)
       if (urlPath === '/strava/callback') {
@@ -394,6 +427,73 @@ ipcMain.handle(
     return parseIntervalsResponse(res, 'Gagal mengunggah .FIT ke Intervals.icu');
   },
 );
+
+// --- ONLINE AUTH: GOOGLE OAUTH2 LOOPBACK + OS safeStorage TOKEN VAULT ---
+const AUTH_VAULT_FILE = path.join(app.getPath('userData'), 'tb_auth_vault.enc');
+
+ipcMain.handle('auth:get-callback-url', () => `http://127.0.0.1:${activeServerPort}/auth/callback`);
+
+ipcMain.handle('auth:start-google-oauth', async (_event, startUrl) => {
+  if (pendingGoogleOAuth) {
+    clearTimeout(pendingGoogleOAuth.timer);
+    pendingGoogleOAuth.reject(new Error('Login Google dibatalkan karena permintaan baru.'));
+    pendingGoogleOAuth = null;
+  }
+
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => {
+      pendingGoogleOAuth = null;
+      reject(new Error('Waktu login Google habis (3 menit). Silakan coba lagi.'));
+    }, 3 * 60 * 1000);
+
+    pendingGoogleOAuth = { resolve, reject, timer };
+    shell.openExternal(String(startUrl)).catch((err) => {
+      clearTimeout(timer);
+      pendingGoogleOAuth = null;
+      reject(err);
+    });
+  });
+});
+
+ipcMain.handle('auth:save-refresh-token', (_event, token) => {
+  const str = String(token || '');
+  if (!str) {
+    if (fs.existsSync(AUTH_VAULT_FILE)) {
+      fs.unlinkSync(AUTH_VAULT_FILE);
+    }
+    return { encrypted: false, ok: true };
+  }
+  if (safeStorage && safeStorage.isEncryptionAvailable()) {
+    const enc = safeStorage.encryptString(str);
+    fs.writeFileSync(AUTH_VAULT_FILE, enc);
+    return { encrypted: true, ok: true };
+  }
+  return { encrypted: false, ok: false };
+});
+
+ipcMain.handle('auth:load-refresh-token', () => {
+  if (!fs.existsSync(AUTH_VAULT_FILE)) return null;
+  if (safeStorage && safeStorage.isEncryptionAvailable()) {
+    try {
+      const buf = fs.readFileSync(AUTH_VAULT_FILE);
+      return safeStorage.decryptString(buf);
+    } catch {
+      return null;
+    }
+  }
+  return null;
+});
+
+ipcMain.handle('auth:clear-refresh-token', () => {
+  if (fs.existsSync(AUTH_VAULT_FILE)) {
+    try {
+      fs.unlinkSync(AUTH_VAULT_FILE);
+    } catch {
+      // Ignore missing file
+    }
+  }
+  return { ok: true };
+});
 
 app.whenReady().then(() => {
   void createWindow();
