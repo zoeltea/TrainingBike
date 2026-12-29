@@ -1,12 +1,10 @@
 import Dexie, { type EntityTable } from 'dexie';
 import type {
   ActivityRecord,
-  AuthMetaRecord,
   OfflineMapTile,
   RiderProfile,
   Route,
   SavedLocation,
-  SyncQueueItem,
   TrainingPlan,
   Workout,
 } from '../types/cycling';
@@ -28,7 +26,6 @@ export const DEFAULT_RIDER_PROFILE: RiderProfile = {
   trainerDifficulty: 50,
   audioCuesEnabled: true,
   powerMatchEnabled: false,
-  hybridAeroAssist: true,
   cockpitView: '3d',
   graphicsQuality: 'medium',
   worldTimeOfDay: 'morning',
@@ -46,8 +43,6 @@ class TrainingBikeDatabase extends Dexie {
   mapTiles!: EntityTable<OfflineMapTile, 'key'>;
   trainingPlans!: EntityTable<TrainingPlan, 'id'>;
   savedLocations!: EntityTable<SavedLocation, 'id'>;
-  syncQueue!: EntityTable<SyncQueueItem, 'seq'>;
-  authMeta!: EntityTable<AuthMetaRecord, 'key'>;
 
   constructor() {
     super('TrainingBikeOfflineDB');
@@ -80,17 +75,6 @@ class TrainingBikeDatabase extends Dexie {
       mapTiles: 'key, layer, z, savedAt',
       trainingPlans: 'id, isActive, updatedAt',
       savedLocations: 'id, region, createdAt',
-    });
-    this.version(5).stores({
-      profiles: 'id, updatedAt',
-      workouts: 'id, category, isPreset, updatedAt',
-      routes: 'id, isPreset, createdAt',
-      activities: 'id, startedAt, mode, ownerId, syncStatus',
-      mapTiles: 'key, layer, z, savedAt',
-      trainingPlans: 'id, isActive, updatedAt',
-      savedLocations: 'id, region, createdAt, ownerId',
-      syncQueue: '++seq, ownerId, entityType, entityId, createdAt',
-      authMeta: 'key',
     });
   }
 }

@@ -59,7 +59,6 @@ export interface RiderProfile {
   trainerDifficulty: number; // 0..100 (%)
   audioCuesEnabled: boolean;
   powerMatchEnabled: boolean;
-  hybridAeroAssist?: boolean;
   cockpitView?: CockpitViewMode;
   graphicsQuality?: GraphicsQuality;
   worldTimeOfDay?: WorldTimeOfDay;
@@ -151,8 +150,6 @@ export interface Workout {
   isPreset: boolean;
   author: string;
   blocks: WorkoutBlock[];
-  ownerId?: string;
-  syncStatus?: 'local_only' | 'pending' | 'synced';
   createdAt: number;
   updatedAt: number;
 }
@@ -218,8 +215,6 @@ export interface TrainingPlan {
   isActive: boolean;
   weeks: PlanWeek[];
   ftpHistory: FtpCheckpoint[];
-  ownerId?: string;
-  syncStatus?: 'local_only' | 'pending' | 'synced';
   createdAt: number;
   updatedAt: number;
 }
@@ -269,8 +264,6 @@ export interface SavedLocation {
   sourceQuery?: string;
   displayName?: string;
   isCustom: true;
-  ownerId?: string;
-  syncStatus?: 'local_only' | 'pending' | 'synced';
   createdAt: number;
 }
 
@@ -287,8 +280,6 @@ export interface Route {
   points: RoutePoint[];
   landmarks?: RouteLandmark[];
   roadSegments?: Array<{ name: string; distanceM: number }>;
-  ownerId?: string;
-  syncStatus?: 'local_only' | 'pending' | 'synced';
   createdAt: number;
 }
 
@@ -306,28 +297,6 @@ export interface TelemetryPoint {
   lat?: number;
   lon?: number;
   resistancePct?: number;
-  windSpeedKmh?: number;
-  draftFactor?: number;
-}
-
-export interface SyncQueueItem {
-  seq?: number;
-  ownerId: string;
-  entityType: 'profile' | 'activity' | 'route' | 'location' | 'workout' | 'plan';
-  entityId: string;
-  action: 'upsert' | 'delete';
-  createdAt: number;
-}
-
-export interface AuthMetaRecord {
-  key: 'current';
-  userId: string;
-  email: string;
-  displayName: string;
-  avatarUrl?: string;
-  refreshToken?: string;
-  lastSyncedAtMs?: number;
-  updatedAt: number;
 }
 
 export interface ActivitySummary {
@@ -372,9 +341,6 @@ export interface ActivityRecord {
   intervalsUrl?: string;
   intervalsUploadedAt?: number;
   intervalsUploadError?: string;
-  ownerId?: string;
-  sensorSource?: 'ble_hardware' | 'virtual_simulator';
-  syncStatus?: 'local_only' | 'pending' | 'synced';
 }
 
 export interface BleDeviceInfo {
@@ -417,11 +383,4 @@ export interface LiveTelemetry {
   targetPowerW: number;
   resistancePct: number;
   elapsedSec: number;
-  draftFactor?: number;
-  wattsSaved?: number;
-  draftStatus?: 'front' | 'single_wheel' | 'peloton' | 'deep_peloton';
-  headwindMs?: number;
-  crosswindMs?: number;
-  windSpeedKmh?: number;
-  windFromDeg?: number;
 }

@@ -17,7 +17,6 @@ import {
 } from '../core/routes/bandungNetworkData';
 import type { Route } from '../types/cycling';
 import { getRouteStateAtDistance } from '../core/physics';
-import { useOnlineStore } from '../store/useOnlineStore';
 
 interface OpenMapModalProps {
   open: boolean;
@@ -103,8 +102,6 @@ export function OpenMapModal({
 }: OpenMapModalProps) {
   const [layer, setLayer] = useState<'roadmap' | 'hybrid' | 'offline'>(isOnline ? 'roadmap' : 'offline');
   const [zoom, setZoom] = useState(11);
-  const mapDots = useOnlineStore((s) => s.mapDots);
-  const onlineSessionMode = useOnlineStore((s) => s.sessionMode);
   const [center, setCenter] = useState({ lat: -6.915, lon: 107.612 });
   const [regionFilter, setRegionFilter] = useState<BandungRegion | 'all'>('all');
   const [selectedStartId, setSelectedStartId] = useState<string>('rshs');
@@ -335,19 +332,6 @@ export function OpenMapModal({
                     .join(' ')}
                 />
               ))}
-
-              {onlineSessionMode === 'online' &&
-                mapDots.map((dot) => {
-                  if (!Number.isFinite(dot.lat) || !Number.isFinite(dot.lon)) return null;
-                  const dp = project(dot.lat, dot.lon);
-                  if (dp.x < -16 || dp.x > viewW + 16 || dp.y < -16 || dp.y > viewH + 16) return null;
-                  return (
-                    <g key={`om-dot-${dot.uid}`} transform={`translate(${dp.x}, ${dp.y})`}>
-                      <circle r={7} fill={dot.jersey || '#38bdf8'} fillOpacity={0.3} />
-                      <circle r={4} fill={dot.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.3} />
-                    </g>
-                  );
-                })}
 
               {riderState?.lat !== undefined && riderState?.lon !== undefined && (() => {
                 const rp = project(riderState.lat, riderState.lon);

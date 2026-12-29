@@ -11,7 +11,6 @@ import {
 import type { Route } from '../types/cycling';
 import { getRouteStateAtDistance } from '../core/physics';
 import { getGradientTheme } from '../core/world3d/gradientTheme';
-import { useOnlineStore } from '../store/useOnlineStore';
 import {
   getCachedTileUrl,
   getGoogleTileUrl,
@@ -53,9 +52,6 @@ export function RouteMapView({
   onExpandClick,
 }: RouteMapViewProps) {
   const isPip = variant === 'pip';
-  const mapDots = useOnlineStore((s) => s.mapDots);
-  const onlineBots = useOnlineStore((s) => s.onlineBots);
-  const onlineSessionMode = useOnlineStore((s) => s.sessionMode);
   const [layer, setLayer] = useState<MapLayer>('roadmap');
   const [followRider, setFollowRider] = useState(!compact);
   const [zoom, setZoom] = useState(compact ? 12 : isPip ? 14 : 15);
@@ -343,40 +339,6 @@ export function RouteMapView({
                     </text>
                   </g>
                 )}
-              </g>
-            );
-          })}
-
-        {/* Live Online Riders & RoboPacer Beacon Dots on Route Map */}
-        {onlineSessionMode === 'online' &&
-          onlineBots.map((bot) => {
-            const bs = getRouteStateAtDistance(route, bot.d);
-            if (bs.lat === undefined || bs.lon === undefined) return null;
-            const pt = project(bs.lat, bs.lon);
-            if (pt.x < -12 || pt.x > viewW + 12 || pt.y < -12 || pt.y > viewH + 12) return null;
-            const isPacer = bot.role === 'pacer';
-            return (
-              <g key={`bot-dot-${bot.uid}`} transform={`translate(${pt.x}, ${pt.y})`}>
-                {isPacer && <circle r={isPip ? 8 : 10} fill={bot.jersey || '#eab308'} fillOpacity={0.32} />}
-                <circle
-                  r={isPacer ? (isPip ? 4.5 : 5.5) : 2.8}
-                  fill={bot.jersey || '#38bdf8'}
-                  stroke={isPacer ? '#f4f4f2' : '#0c0d0f'}
-                  strokeWidth={isPacer ? 1.6 : 1}
-                />
-              </g>
-            );
-          })}
-
-        {onlineSessionMode === 'online' &&
-          mapDots.map((dot) => {
-            if (!Number.isFinite(dot.lat) || !Number.isFinite(dot.lon)) return null;
-            const pt = project(dot.lat, dot.lon);
-            if (pt.x < -10 || pt.x > viewW + 10 || pt.y < -10 || pt.y > viewH + 10) return null;
-            return (
-              <g key={`dot-${dot.uid}`} transform={`translate(${pt.x}, ${pt.y})`}>
-                <circle r={isPip ? 5 : 6.5} fill={dot.jersey || '#38bdf8'} fillOpacity={0.28} />
-                <circle r={isPip ? 3 : 4} fill={dot.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.2} />
               </g>
             );
           })}
