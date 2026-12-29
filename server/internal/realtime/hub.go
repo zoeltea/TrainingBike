@@ -53,7 +53,7 @@ type GroupRoomConfig struct {
 const (
 	MaxNearbyHumanRiders = 36   // 8 permanent peloton bots + 36 nearest humans = 44 max 3D avatars
 	SpatialRadiusM       = 1500 // ±1.5 km detailed 3D visibility window
-	BroadcastTickMs      = 350
+	BroadcastTickMs      = 250
 )
 
 type Room struct {

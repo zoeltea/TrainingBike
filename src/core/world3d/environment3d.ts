@@ -413,10 +413,12 @@ export function buildEnvironment3D(
 
   const maxD = Math.min(road.totalDistanceM, 30000);
   for (let dist = 10; dist < maxD; dist += densityStep) {
-    const f = road.sampleFrame(dist);
+    const f = road.sampleGeometryFrame(dist);
     const seed = dist * 0.173;
 
-    for (const side of [-1, 1]) {
+    for (const side of [-1, 1] as const) {
+      const sideCapExtra = road.getSideCapAt(dist, side);
+      const maxPropOffset = 3.85 + sideCapExtra;
       const r1 = hash(seed + side * 7.1);
       const r2 = hash(seed + side * 19.3);
       const r3 = hash(seed + side * 43.7);
@@ -424,44 +426,54 @@ export function buildEnvironment3D(
       // 5a. Sunlit foreground roadside bushes hugging cliff base (right) & outside guardrail (left)
       if (r3 < 0.86) {
         const bOff = side === 1 ? 5.15 + r1 * 1.15 : 5.45 + r1 * 2.8;
-        const bScale = 0.62 + r2 * 0.78;
-        dummy.position.set(
-          f.position.x + f.right.x * side * bOff,
-          f.position.y + sampleSlopeOffsetY(side, bOff, f.elevationM) + bScale * 0.34,
-          f.position.z + f.right.z * side * bOff,
-        );
-        dummy.rotation.set(0, r1 * Math.PI * 2, 0);
-        dummy.scale.set(bScale * 1.32, bScale * 0.78, bScale * 1.18);
-        dummy.updateMatrix();
-        bushMatrices.push(dummy.matrix.clone());
-        bushColors.push(new THREE.Color(bushPalette[Math.floor(r2 * bushPalette.length)]));
+        const bx = f.position.x + f.right.x * side * bOff;
+        const bz = f.position.z + f.right.z * side * bOff;
+        if (bOff <= maxPropOffset && road.isClearOfRoad(bx, bz, 4.7)) {
+          const bScale = 0.62 + r2 * 0.78;
+          dummy.position.set(
+            bx,
+            f.position.y + sampleSlopeOffsetY(side, bOff, f.elevationM) + bScale * 0.34,
+            bz,
+          );
+          dummy.rotation.set(0, r1 * Math.PI * 2, 0);
+          dummy.scale.set(bScale * 1.32, bScale * 0.78, bScale * 1.18);
+          dummy.updateMatrix();
+          bushMatrices.push(dummy.matrix.clone());
+          bushColors.push(new THREE.Color(bushPalette[Math.floor(r2 * bushPalette.length)]));
+        }
       }
 
       // Secondary lush tea/cliff-lip scrub right along the top edge of the right rock cut!
       if (side === 1 && r2 < 0.68) {
         const lipOff = 12.8 + r1 * 2.4;
-        const lipScale = 0.72 + r3 * 0.65;
-        dummy.position.set(
-          f.position.x + f.right.x * lipOff,
-          f.position.y + sampleSlopeOffsetY(1, lipOff, f.elevationM) + lipScale * 0.28,
-          f.position.z + f.right.z * lipOff,
-        );
-        dummy.rotation.set(0, r3 * Math.PI * 2, 0);
-        dummy.scale.set(lipScale * 1.35, lipScale * 0.72, lipScale * 1.2);
-        dummy.updateMatrix();
-        bushMatrices.push(dummy.matrix.clone());
-        bushColors.push(new THREE.Color(bushPalette[Math.floor(r1 * bushPalette.length)]));
+        const lx = f.position.x + f.right.x * lipOff;
+        const lz = f.position.z + f.right.z * lipOff;
+        if (lipOff <= maxPropOffset && road.isClearOfRoad(lx, lz, 5.2)) {
+          const lipScale = 0.72 + r3 * 0.65;
+          dummy.position.set(
+            lx,
+            f.position.y + sampleSlopeOffsetY(1, lipOff, f.elevationM) + lipScale * 0.28,
+            lz,
+          );
+          dummy.rotation.set(0, r3 * Math.PI * 2, 0);
+          dummy.scale.set(lipScale * 1.35, lipScale * 0.72, lipScale * 1.2);
+          dummy.updateMatrix();
+          bushMatrices.push(dummy.matrix.clone());
+          bushColors.push(new THREE.Color(bushPalette[Math.floor(r1 * bushPalette.length)]));
+        }
       }
 
       // 5b. Scattered warm pitched-roof hillside villas at lower Bandung (< 820m), set well back
       if (f.elevationM < 820 && r1 < 0.2) {
         const offset = side === 1 ? 18 + r2 * 14 : 15 + r2 * 14;
+        if (offset > maxPropOffset - 4) continue;
         const bw = 5.4 + r1 * 4.2;
         const bh = 3.8 + r2 * 3.8;
         const bd = 4.8 + r3 * 4.2;
         const bx = f.position.x + f.right.x * side * offset;
         const by = f.position.y + sampleSlopeOffsetY(side, offset, f.elevationM);
         const bz = f.position.z + f.right.z * side * offset;
+        if (!road.isClearOfRoad(bx, bz, 9.2)) continue;
         const yaw = Math.atan2(f.tangent.x, f.tangent.z);
 
         dummy.position.set(bx, by + bh * 0.44, bz);
@@ -492,9 +504,11 @@ export function buildEnvironment3D(
             ? 14.2 + t * 13.5 + rt * 10.5 // perched atop & behind the ochre cliff on tea terraces
             : 8.4 + t * 13.0 + rt * 11.5; // rising up from the left valley below the guardrail
 
+        if (offset > maxPropOffset - 2) continue;
         const px = f.position.x + f.right.x * side * offset;
         const py = f.position.y + sampleSlopeOffsetY(side, offset, f.elevationM) - 0.55;
         const pz = f.position.z + f.right.z * side * offset;
+        if (!road.isClearOfRoad(px, pz, 6.4)) continue;
 
         // Mostly iconic slender conifers (like the mockup), accented with broadleaf valley trees
         const isPine = f.elevationM > 880 ? rt2 > 0.24 : rt2 > 0.42;
@@ -698,13 +712,12 @@ export function buildEnvironment3D(
     disposables.push(postGeo, postMat, boardGeo);
 
     for (const lm of route.landmarks) {
-      const f = road.sampleFrame(lm.distanceM);
+      const f = road.sampleGeometryFrame(lm.distanceM);
+      const sx = f.position.x + f.right.x * 5.6;
+      const sz = f.position.z + f.right.z * 5.6;
+      if (!road.isClearOfRoad(sx, sz, 4.4)) continue;
       const signGroup = new THREE.Group();
-      signGroup.position.set(
-        f.position.x + f.right.x * 5.6,
-        f.position.y,
-        f.position.z + f.right.z * 5.6,
-      );
+      signGroup.position.set(sx, f.position.y, sz);
       signGroup.rotation.y = Math.atan2(-f.tangent.x, -f.tangent.z);
 
       const post = new THREE.Mesh(postGeo, postMat);

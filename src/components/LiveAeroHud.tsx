@@ -69,7 +69,10 @@ export function LiveAeroHud({ headingDeg = 0 }: { headingDeg?: number }) {
             DRAFT -{draftPct}%{liveAero.wattsSaved > 0 ? ` · Hemat ${liveAero.wattsSaved}W` : ''}
           </span>
         ) : (
-          <span>FRONT · MEMBELAH ANGIN (0%)</span>
+          <span>
+            FRONT · MEMBELAH ANGIN (0%)
+            {liveAero.aeroDragW && liveAero.aeroDragW > 5 ? ` · Aero ${liveAero.aeroDragW}W` : ''}
+          </span>
         )}
       </div>
 
@@ -88,6 +91,9 @@ export function LiveAeroHud({ headingDeg = 0 }: { headingDeg?: number }) {
         <Wind className="w-3 h-3 shrink-0" />
         <span>
           {rel.label} {wind.gustKmh.toFixed(1)} km/h
+          {liveAero.windDeltaW && Math.abs(liveAero.windDeltaW) >= 4
+            ? ` (${liveAero.windDeltaW > 0 ? '+' : ''}${liveAero.windDeltaW}W)`
+            : ''}
         </span>
       </div>
 

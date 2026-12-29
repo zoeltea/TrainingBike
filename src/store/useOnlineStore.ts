@@ -60,6 +60,8 @@ export interface OnlineDraftState {
   ridersAheadInCone: number;
   status: 'front' | 'single_wheel' | 'peloton' | 'deep_peloton';
   wattsSaved: number;
+  aeroDragW?: number;
+  windDeltaW?: number;
   headwindMs: number;
   crosswindMs: number;
 }
@@ -91,6 +93,8 @@ interface OnlineState {
 
   // Realtime multiplayer & peloton
   wsState: RealtimeConnState;
+  lastBatchSeq: number;
+  lastBatchRecvPerfMs: number;
   reconnectedNoticeAtMs: number | null;
   activeRoomId: string | null;
   activePelotonTier: PelotonTierInfo | null;
@@ -281,6 +285,8 @@ export const useOnlineStore = create<OnlineState>((set, get) => ({
   pendingMigrationCounts: null,
 
   wsState: 'disconnected',
+  lastBatchSeq: 0,
+  lastBatchRecvPerfMs: 0,
   reconnectedNoticeAtMs: null,
   activeRoomId: null,
   activePelotonTier: null,
@@ -302,6 +308,8 @@ export const useOnlineStore = create<OnlineState>((set, get) => ({
     ridersAheadInCone: 0,
     status: 'front',
     wattsSaved: 0,
+    aeroDragW: 0,
+    windDeltaW: 0,
     headwindMs: 0,
     crosswindMs: 0,
   },
@@ -408,6 +416,8 @@ export const useOnlineStore = create<OnlineState>((set, get) => ({
     set({
       sessionMode: 'offline',
       entryState: 'dashboard',
+      lastBatchSeq: 0,
+      lastBatchRecvPerfMs: 0,
       activeRoomId: null,
       activePelotonTier: null,
       activeGroup: null,
@@ -687,6 +697,8 @@ export const useOnlineStore = create<OnlineState>((set, get) => ({
     set({
       activeRoomId: null,
       activePelotonTier: null,
+      lastBatchSeq: 0,
+      lastBatchRecvPerfMs: 0,
       onlineBots: [],
       onlineRiders: [],
       mapDots: [],
@@ -1003,7 +1015,9 @@ function connectRealtimeHelper(
           wind: msg.wind,
         }),
       onBatch: (msg) =>
-        set({
+        set((s) => ({
+          lastBatchSeq: s.lastBatchSeq + 1,
+          lastBatchRecvPerfMs: typeof performance !== 'undefined' ? performance.now() : Date.now(),
           totalHumansInRoom: msg.totalHumans,
           botCountInRoom: msg.botCount,
           wind: msg.wind,
@@ -1011,7 +1025,7 @@ function connectRealtimeHelper(
           groupAvgSpeedKmh: msg.groupAvgSpeedKmh ?? 0,
           onlineBots: msg.bots,
           onlineRiders: msg.riders,
-        }),
+        })),
       onMapDots: (mapDots) => set({ mapDots }),
       onKudos: (fromName) => {
         set({ lastKudos: { fromName, ts: Date.now() } });

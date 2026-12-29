@@ -17,7 +17,170 @@ export interface Road3DVisual {
   loopable: boolean;
   updateChevrons: (riderDistanceM: number, timeSec: number) => void;
   sampleFrame: (distanceM: number) => RoadFrame3D;
+  /** Non-wrapping finite endpoint sampler for building 3D geometry & roadside props without loop-seam foldback */
+  sampleGeometryFrame: (distanceM: number) => RoadFrame3D;
+  /** Spatial clearance check so trees/villas/bushes never overlap an adjacent hairpin or crossing road segment */
+  isClearOfRoad: (x: number, z: number, minClearanceM: number) => boolean;
+  /** Curvature-clamped lateral bank extent (extra offset beyond road edge) at distanceM */
+  getSideCapAt: (distanceM: number, side: -1 | 1) => number;
   dispose: () => void;
+}
+
+interface RoadSpatialCellItem {
+  x: number;
+  z: number;
+  dist: number;
+}
+
+/**
+ * Pure helper computing smooth curvature-safe and self-overlap-safe lateral terrain extents
+ * for both left (-right) and right (+right) hillside ribbons.
+ * Prevents inner-turn foldover (giant overhead green ceilings) on tight hairpins, switchbacks,
+ * and out-and-back / parallel road segments.
+ */
+export function computeRoadBankSideCaps(
+  samples: Array<{ dist: number; frame: RoadFrame3D }>,
+  roadHalfW: number,
+  maxOffM: number,
+): {
+  leftCaps: number[];
+  rightCaps: number[];
+  isClearOfRoad: (x: number, z: number, minClearanceM: number) => boolean;
+} {
+  const n = samples.length;
+  const leftRaw = new Array<number>(n).fill(maxOffM);
+  const rightRaw = new Array<number>(n).fill(maxOffM);
+
+  // Build lightweight 2D XZ spatial hash grid (24m cells) for O(1) overlap & prop clearance checks
+  const cellSize = 24;
+  const grid = new Map<string, RoadSpatialCellItem[]>();
+  const cellKey = (cx: number, cz: number) => `${cx},${cz}`;
+
+  for (let i = 0; i < n; i++) {
+    const p = samples[i].frame.position;
+    const cx = Math.floor(p.x / cellSize);
+    const cz = Math.floor(p.z / cellSize);
+    const key = cellKey(cx, cz);
+    let list = grid.get(key);
+    if (!list) {
+      list = [];
+      grid.set(key, list);
+    }
+    list.push({ x: p.x, z: p.z, dist: samples[i].dist });
+  }
+
+  const probeDists = [10, 24, 46, 76, 112];
+
+  for (let i = 0; i < n; i++) {
+    const { dist, frame: f } = samples[i];
+    const rx = f.right.x;
+    const rz = f.right.z;
+    const tx = f.tangent.x;
+    const tz = f.tangent.z;
+
+    // 1. Horizontal signed curvature across both tight 1-step and smoothed 2-step windows:
+    //    > 0 means turning RIGHT (center of curvature on +right); < 0 means turning LEFT (-right).
+    let maxRightKappa = 0;
+    let maxLeftKappa = 0;
+    for (const halfWin of [1, 2]) {
+      const iPrev = Math.max(0, i - halfWin);
+      const iNext = Math.min(n - 1, i + halfWin);
+      if (iNext <= iPrev) continue;
+      const ds = Math.max(2, samples[iNext].dist - samples[iPrev].dist);
+      const tp = samples[iPrev].frame.tangent;
+      const tn = samples[iNext].frame.tangent;
+      const lp = Math.hypot(tp.x, tp.z) || 1;
+      const ln = Math.hypot(tn.x, tn.z) || 1;
+      const dtx = tn.x / ln - tp.x / lp;
+      const dtz = tn.z / ln - tp.z / lp;
+      const signedKappa = (dtx * rx + dtz * rz) / ds;
+      if (signedKappa > maxRightKappa) maxRightKappa = signedKappa;
+      if (-signedKappa > maxLeftKappa) maxLeftKappa = -signedKappa;
+    }
+
+    // Never allow hillside offset to cross the center of curvature (stay <= 65% of turn radius R = 1/kappa)
+    let capR = maxRightKappa > 1e-4 ? Math.max(0.5, 0.65 / maxRightKappa - roadHalfW) : maxOffM;
+    let capL = maxLeftKappa > 1e-4 ? Math.max(0.5, 0.65 / maxLeftKappa - roadHalfW) : maxOffM;
+    capR = Math.min(maxOffM, capR);
+    capL = Math.min(maxOffM, capL);
+
+    // 2. Non-local road proximity check along both lateral rays (prevents switchback/parallel road burial)
+    for (const side of [-1, 1] as const) {
+      let cap = side === 1 ? capR : capL;
+      for (const probe of probeDists) {
+        if (probe > cap + roadHalfW + 12) break;
+        const px = f.position.x + rx * side * probe;
+        const pz = f.position.z + rz * side * probe;
+        const cx = Math.floor(px / cellSize);
+        const cz = Math.floor(pz / cellSize);
+        for (let dx = -1; dx <= 1; dx++) {
+          for (let dz = -1; dz <= 1; dz++) {
+            const bucket = grid.get(cellKey(cx + dx, cz + dz));
+            if (!bucket) continue;
+            for (let b = 0; b < bucket.length; b++) {
+              const other = bucket[b];
+              if (Math.abs(other.dist - dist) < 75) continue;
+              const vx = other.x - f.position.x;
+              const vz = other.z - f.position.z;
+              const along = vx * tx + vz * tz;
+              if (Math.abs(along) > 40) continue;
+              const lat = (vx * rx + vz * rz) * side;
+              if (lat > 0) {
+                // Meet halfway between adjacent road segments with generous safety clearance
+                const safeOff = Math.max(0.4, lat * 0.44 - roadHalfW);
+                if (safeOff < cap) cap = safeOff;
+              }
+            }
+          }
+        }
+      }
+      if (side === 1) capR = cap;
+      else capL = cap;
+    }
+
+    rightRaw[i] = capR;
+    leftRaw[i] = capL;
+  }
+
+  // Smooth caps without ever exceeding the local safe ceiling (tapers cleanly into & out of corners)
+  const smoothCaps = (raw: number[]): number[] => {
+    let cur = raw.slice();
+    for (let pass = 0; pass < 3; pass++) {
+      const next = new Array<number>(n);
+      for (let i = 0; i < n; i++) {
+        const a = cur[Math.max(0, i - 1)];
+        const b = cur[i];
+        const c = cur[Math.min(n - 1, i + 1)];
+        next[i] = Math.min(raw[i], a * 0.25 + b * 0.5 + c * 0.25);
+      }
+      cur = next;
+    }
+    return cur;
+  };
+
+  const leftCaps = smoothCaps(leftRaw);
+  const rightCaps = smoothCaps(rightRaw);
+
+  const isClearOfRoad = (x: number, z: number, minClearanceM: number): boolean => {
+    const minSq = minClearanceM * minClearanceM;
+    const cx = Math.floor(x / cellSize);
+    const cz = Math.floor(z / cellSize);
+    const span = Math.max(1, Math.ceil(minClearanceM / cellSize));
+    for (let dx = -span; dx <= span; dx++) {
+      for (let dz = -span; dz <= span; dz++) {
+        const bucket = grid.get(cellKey(cx + dx, cz + dz));
+        if (!bucket) continue;
+        for (let b = 0; b < bucket.length; b++) {
+          const ddx = bucket[b].x - x;
+          const ddz = bucket[b].z - z;
+          if (ddx * ddx + ddz * ddz < minSq) return false;
+        }
+      }
+    }
+    return true;
+  };
+
+  return { leftCaps, rightCaps, isClearOfRoad };
 }
 
 /**
@@ -367,10 +530,22 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   const loopable = route.loopable;
 
   const sampleFrame = (distM: number) => sampleRoadFrameAtDistance(roadPoints, distM, loopable);
+  // CRITICAL: Static road/hillside geometry MUST sample the finite open [0, totalDistanceM] spline
+  // with loopable=false! Otherwise on loopable routes the final ring (dist === totalDistanceM)
+  // wraps back to dist=0 via modulo and stretches a giant 20km green terrain ribbon across the sky!
+  const sampleGeometryFrame = (distM: number) =>
+    sampleRoadFrameAtDistance(roadPoints, Math.max(0, Math.min(totalDistanceM, distM)), false);
 
   const stepM = Math.max(5.5, Math.min(9.5, totalDistanceM / 920));
   const sampleCount = Math.max(2, Math.ceil(totalDistanceM / stepM) + 1);
   const roadHalfW = 3.85;
+
+  const geoSamples: Array<{ dist: number; frame: RoadFrame3D }> = new Array(sampleCount);
+  for (let i = 0; i < sampleCount; i++) {
+    const dist = Math.min(totalDistanceM, i * stepM);
+    geoSamples[i] = { dist, frame: sampleGeometryFrame(dist) };
+  }
+  const { leftCaps, rightCaps, isClearOfRoad } = computeRoadBankSideCaps(geoSamples, roadHalfW, 130);
 
   // 1. Asphalt Road Ribbon
   const roadPositions: number[] = [];
@@ -448,8 +623,9 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   };
 
   for (let i = 0; i < sampleCount; i++) {
-    const dist = Math.min(totalDistanceM, i * stepM);
-    const f = sampleFrame(dist);
+    const { dist, frame: f } = geoSamples[i];
+    const leftCap = leftCaps[i];
+    const rightCap = rightCaps[i];
     const hillFactor = f.elevationM > 800 ? 1.0 : 0.62;
 
     // 1. Asphalt Road vertices
@@ -465,39 +641,44 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     const vCoord = dist / 15.5;
     roadUvs.push(0, vCoord, 1, vCoord);
 
-    // 2. Left & Right Terraced Tea-Plantation Hills
+    // 2. Left & Right Terraced Tea-Plantation Hills (curvature & overlap clamped!)
     for (const [extraOff, baseDy, role] of leftStations) {
-      const totalOff = roadHalfW + extraOff;
+      const effOff = Math.min(extraOff, leftCap);
+      const scaleRatio = extraOff > 0.001 ? effOff / extraOff : 1;
+      const totalOff = roadHalfW + effOff;
       const px = f.position.x - f.right.x * totalOff;
       const pz = f.position.z - f.right.z * totalOff;
       const w = terrainWave(px, pz);
-      const waveAmp = Math.min(1, extraOff / 26);
-      const py = f.position.y + baseDy + w * waveAmp;
+      const waveAmp = Math.min(1, effOff / 26) * scaleRatio;
+      const py = f.position.y + baseDy * scaleRatio + w * waveAmp;
       bankPositions.push(px, py, pz);
       tmpColor.setHex(pickTerraceTint(role, f.elevationM));
       bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
-      bankUvs.push(-extraOff / 18, dist / 34);
+      bankUvs.push(-effOff / 18, dist / 34);
     }
 
     for (const [extraOff, baseDy, role] of rightStations) {
-      const totalOff = roadHalfW + extraOff;
+      const effOff = Math.min(extraOff, rightCap);
+      const scaleRatio = extraOff > 0.001 ? effOff / extraOff : 1;
+      const totalOff = roadHalfW + effOff;
       const px = f.position.x + f.right.x * totalOff;
       const pz = f.position.z + f.right.z * totalOff;
       const w = terrainWave(px, pz);
-      const waveAmp = Math.min(1, extraOff / 24);
-      const py = f.position.y + baseDy * hillFactor + w * waveAmp;
+      const waveAmp = Math.min(1, effOff / 24) * scaleRatio;
+      const py = f.position.y + baseDy * hillFactor * scaleRatio + w * waveAmp;
       bankPositions.push(px, py, pz);
       tmpColor.setHex(pickTerraceTint(role, f.elevationM));
       bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
-      bankUvs.push(extraOff / 18, dist / 34);
+      bankUvs.push(effOff / 18, dist / 34);
     }
 
-    // 3. Faceted Sandstone/Ochre Rock-Cut Cliff along Right Shoulder
+    // 3. Faceted Sandstone/Ochre Rock-Cut Cliff along Right Shoulder (tapers cleanly on tight hairpins)
+    const cliffScale = Math.min(1, rightCap / 9.6);
     for (let c = 0; c < cliffCols; c++) {
       const [baseOff, baseH, shadeIdx] = cliffProfile[c];
-      const crag = c === 0 || c === cliffCols - 1 ? 0 : rockFacetNoise(dist, c);
-      const off = roadHalfW + baseOff + crag * 0.85;
-      const h = baseH * hillFactor + Math.abs(crag) * 0.42;
+      const crag = c === 0 || c === cliffCols - 1 ? 0 : rockFacetNoise(dist, c) * cliffScale;
+      const off = roadHalfW + Math.min(baseOff * cliffScale + crag * 0.85, Math.max(0.4, rightCap));
+      const h = (baseH * hillFactor + Math.abs(crag) * 0.42) * cliffScale;
       const cx = f.position.x + f.right.x * off;
       const cz = f.position.z + f.right.z * off;
       const cy = f.position.y + h;
@@ -621,7 +802,7 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     vertexColors: true,
     roughness: 0.92,
     metalness: 0.0,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const bankMesh = new THREE.Mesh(bankGeo, bankMat);
   bankMesh.receiveShadow = true;
@@ -638,7 +819,7 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     flatShading: true,
     roughness: 0.94,
     metalness: 0.02,
-    side: THREE.DoubleSide,
+    side: THREE.FrontSide,
   });
   const cliffMesh = new THREE.Mesh(cliffGeo, cliffMat);
   cliffMesh.receiveShadow = true;
@@ -802,6 +983,11 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     chevronMats.forEach((m) => m.dispose());
   };
 
+  const getSideCapAt = (distanceM: number, side: -1 | 1): number => {
+    const idx = Math.max(0, Math.min(sampleCount - 1, Math.round(distanceM / stepM)));
+    return side === 1 ? rightCaps[idx] : leftCaps[idx];
+  };
+
   return {
     group,
     roadPoints,
@@ -809,6 +995,9 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     loopable,
     updateChevrons,
     sampleFrame,
+    sampleGeometryFrame,
+    isClearOfRoad,
+    getSideCapAt,
     dispose,
   };
 }

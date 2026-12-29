@@ -18,7 +18,97 @@ export interface UnifiedRemoteEntry {
   laneOffsetM: number;
   jerseyColor: string;
   bikeColor: string;
-  lastUpdateMs: number;
+  /** Monotonic performance.now() timestamp when distanceM last changed (anchor for dead-reckoning) */
+  lastPosChangeMs: number;
+  /** Monotonic performance.now() timestamp when rider was last present in a fresh WS batch */
+  lastPacketSeenMs: number;
+}
+
+export function signedLoopDeltaM(
+  targetM: number,
+  originM: number,
+  totalM: number,
+  loopable: boolean,
+): number {
+  let d = targetM - originM;
+  if (loopable && totalM > 1) {
+    const half = totalM * 0.5;
+    d = (((d + half) % totalM) + totalM) % totalM - half;
+  }
+  return d;
+}
+
+export interface RemotePllStepResult {
+  visualDistM: number;
+  visualSpeedMs: number;
+  hardSnapped: boolean;
+}
+
+/**
+ * Smooth monotonic Phase-Locked Loop (PLL) for 60 FPS remote cyclist & peloton bot motion.
+ * Advances each rider continuously at their smoothed speed between 2-4 Hz WS packets and
+ * gently trims phase error without ever slamming brakes, reversing, or surge-stopping.
+ */
+export function stepRemoteRiderDistancePLL(params: {
+  visualDistM: number;
+  visualSpeedMs: number;
+  serverDistM: number;
+  serverSpeedKmh: number;
+  elapsedSincePosChangeSec: number;
+  dtSec: number;
+  totalDistanceM: number;
+  loopable: boolean;
+}): RemotePllStepResult {
+  const {
+    visualDistM,
+    visualSpeedMs,
+    serverDistM,
+    serverSpeedKmh,
+    elapsedSincePosChangeSec,
+    dtSec,
+    totalDistanceM,
+    loopable,
+  } = params;
+
+  const rawSpeedMs = Math.max(0, serverSpeedKmh / 3.6);
+  const clampedElapsed = Math.min(2.2, Math.max(0, elapsedSincePosChangeSec));
+  const nextSpeedMs =
+    visualSpeedMs + (rawSpeedMs - visualSpeedMs) * (1 - Math.exp(-5.0 * dtSec));
+
+  let extrapolatedM = serverDistM + rawSpeedMs * clampedElapsed;
+  if (loopable && totalDistanceM > 1) {
+    extrapolatedM = ((extrapolatedM % totalDistanceM) + totalDistanceM) % totalDistanceM;
+  }
+
+  const phaseErrM = signedLoopDeltaM(extrapolatedM, visualDistM, totalDistanceM, loopable);
+  if (Math.abs(phaseErrM) > 45) {
+    return {
+      visualDistM: extrapolatedM,
+      visualSpeedMs: rawSpeedMs,
+      hardSnapped: true,
+    };
+  }
+
+  let nextDistM = visualDistM;
+  if (nextSpeedMs > 0.15) {
+    const maxBrake = nextSpeedMs * 0.22;
+    const maxCatchup = nextSpeedMs * 0.35 + 1.5;
+    const corrSpeedMs = Math.max(-maxBrake, Math.min(maxCatchup, phaseErrM * 1.35));
+    const effectiveSpeedMs = Math.max(0, nextSpeedMs + corrSpeedMs);
+    nextDistM += effectiveSpeedMs * dtSec;
+  } else {
+    nextDistM += phaseErrM * (1 - Math.exp(-4.0 * dtSec));
+  }
+
+  if (loopable && totalDistanceM > 1) {
+    nextDistM = ((nextDistM % totalDistanceM) + totalDistanceM) % totalDistanceM;
+  }
+
+  return {
+    visualDistM: nextDistM,
+    visualSpeedMs: nextSpeedMs,
+    hardSnapped: false,
+  };
 }
 
 interface PooledRemoteActor {
@@ -31,6 +121,7 @@ interface PooledRemoteActor {
   labelTex: THREE.CanvasTexture;
   lastLabelKey: string;
   visualDistM: number;
+  visualSpeedMs: number;
   laneM: number;
   quatReady: boolean;
   active: boolean;
@@ -82,7 +173,12 @@ function drawBadgeSprite(
 
 export interface RemoteRiders3D {
   group: THREE.Group;
-  syncFromServer: (bots: OnlineBotSnapshot[], humans: OnlineRiderSnapshot[], selfUid?: string) => void;
+  syncFromServer: (
+    bots: OnlineBotSnapshot[],
+    humans: OnlineRiderSnapshot[],
+    selfUid?: string,
+    batchPerfMs?: number,
+  ) => void;
   update: (params: {
     dtSec: number;
     road: Road3DVisual;
@@ -159,10 +255,15 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
       labelCanvas.height = 84;
       const labelTex = new THREE.CanvasTexture(labelCanvas);
       labelTex.colorSpace = THREE.SRGBColorSpace;
-      const labelMat = new THREE.SpriteMaterial({ map: labelTex, transparent: true, depthTest: false });
+      const labelMat = new THREE.SpriteMaterial({
+        map: labelTex,
+        transparent: true,
+        depthTest: true,
+        depthWrite: false,
+      });
       const label = new THREE.Sprite(labelMat);
-      label.scale.set(2.1, 0.55, 1);
-      label.position.set(0, 2.35, 0);
+      label.scale.set(1.5, 0.39, 1);
+      label.position.set(0, 2.24, 0);
       rig.root.add(label);
 
       group.add(rig.root);
@@ -176,6 +277,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         labelTex,
         lastLabelKey: '',
         visualDistM: 0,
+        visualSpeedMs: 0,
         laneM: 1.0,
         quatReady: false,
         active: false,
@@ -188,12 +290,19 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
   return {
     group,
 
-    syncFromServer(bots, humans, selfUid) {
-      const now = performance.now();
+    syncFromServer(bots, humans, selfUid, batchPerfMs) {
+      const recvMs = batchPerfMs ?? performance.now();
       const seen = new Set<string>();
+
+      if (bots.length === 0 && humans.length === 0) {
+        entries.clear();
+        return;
+      }
 
       for (const b of bots) {
         seen.add(b.uid);
+        const prev = entries.get(b.uid);
+        const posChanged = !prev || Math.abs(b.d - prev.distanceM) > 0.005 || b.v < 0.5;
         entries.set(b.uid, {
           uid: b.uid,
           name: b.name,
@@ -207,13 +316,18 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           laneOffsetM: b.lane,
           jerseyColor: b.jersey,
           bikeColor: b.bike,
-          lastUpdateMs: now,
+          lastPosChangeMs: posChanged ? recvMs : prev.lastPosChangeMs,
+          lastPacketSeenMs: recvMs,
         });
       }
 
       for (const h of humans) {
         if (selfUid && h.uid === selfUid) continue;
         seen.add(h.uid);
+        const prev = entries.get(h.uid);
+        // Human clients send telemetry at ~1 Hz while Hub broadcasts at 4 Hz:
+        // preserve lastPosChangeMs when distance hasn't changed yet so dead-reckoning stays continuous!
+        const posChanged = !prev || Math.abs(h.d - prev.distanceM) > 0.005 || h.v < 0.5;
         entries.set(h.uid, {
           uid: h.uid,
           name: h.name,
@@ -227,22 +341,14 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           laneOffsetM: h.lane,
           jerseyColor: h.jersey,
           bikeColor: h.bike,
-          lastUpdateMs: now,
+          lastPosChangeMs: posChanged ? recvMs : prev.lastPosChangeMs,
+          lastPacketSeenMs: recvMs,
         });
       }
 
-      // Immediately clear if stream intentionally disconnected (both empty) or prune stale > 8s
-      if (bots.length === 0 && humans.length === 0) {
-        for (const [k, v] of entries) {
-          if (now - v.lastUpdateMs > 8000) {
-            entries.delete(k);
-          }
-        }
-      } else {
-        for (const [k, v] of entries) {
-          if (!seen.has(k) && now - v.lastUpdateMs > 8000) {
-            entries.delete(k);
-          }
+      for (const [k, v] of entries) {
+        if (!seen.has(k) && recvMs - v.lastPacketSeenMs > 8000) {
+          entries.delete(k);
         }
       }
     },
@@ -250,16 +356,18 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
     update({ dtSec, road, playerDistanceM, isNight, windHeadwindMs, windCrosswindMs }) {
       const now = performance.now();
       for (const [k, v] of entries) {
-        if (now - v.lastUpdateMs > 8000) {
+        if (now - v.lastPacketSeenMs > 8000) {
           entries.delete(k);
         }
       }
       const sorted = Array.from(entries.values())
         .sort((a, b) => {
-          // Prioritize RoboPacer leader, then nearest riders to player
+          // Prioritize RoboPacer leader, then LIVE humans, then nearest riders to player
           if (a.badge === 'PACER' && b.badge !== 'PACER') return -1;
           if (b.badge === 'PACER' && a.badge !== 'PACER') return 1;
-          return Math.abs(a.distanceM - playerDistanceM) - Math.abs(b.distanceM - playerDistanceM);
+          const da = Math.abs(signedLoopDeltaM(a.distanceM, playerDistanceM, road.totalDistanceM, road.loopable));
+          const db = Math.abs(signedLoopDeltaM(b.distanceM, playerDistanceM, road.totalDistanceM, road.loopable));
+          return da - db;
         })
         .slice(0, maxPool);
 
@@ -268,6 +376,9 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         actors[i].active = false;
       }
 
+      const shownLabels: Array<{ dist: number; lane: number }> = [];
+      let shownBotLabels = 0;
+
       for (const e of sorted) {
         let idx = actors.findIndex((a) => a.uid === e.uid);
         if (idx === -1) {
@@ -275,6 +386,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           if (idx === -1) break;
           actors[idx].uid = e.uid;
           actors[idx].visualDistM = e.distanceM;
+          actors[idx].visualSpeedMs = Math.max(0, e.speedKmh / 3.6);
           actors[idx].laneM = e.laneOffsetM;
           actors[idx].quatReady = false;
           actors[idx].rig.setColors(e.jerseyColor, e.bikeColor);
@@ -284,16 +396,23 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         actor.active = true;
         actor.badge = e.badge;
 
-        // Dead-reckoning + smooth damping
-        const elapsedSinceMs = Math.min(2.0, (now - e.lastUpdateMs) / 1000);
-        const predictedM = e.distanceM + (e.speedKmh / 3.6) * elapsedSinceMs;
-        if (Math.abs(predictedM - actor.visualDistM) > 40) {
-          actor.visualDistM = predictedM;
+        // Smooth monotonic Phase-Locked Loop (PLL) dead-reckoning + loop-seam wrap safety
+        const pll = stepRemoteRiderDistancePLL({
+          visualDistM: actor.visualDistM,
+          visualSpeedMs: actor.visualSpeedMs,
+          serverDistM: e.distanceM,
+          serverSpeedKmh: e.speedKmh,
+          elapsedSincePosChangeSec: (now - e.lastPosChangeMs) / 1000,
+          dtSec,
+          totalDistanceM: road.totalDistanceM,
+          loopable: road.loopable,
+        });
+        actor.visualDistM = pll.visualDistM;
+        actor.visualSpeedMs = pll.visualSpeedMs;
+        if (pll.hardSnapped) {
           actor.quatReady = false;
-        } else {
-          actor.visualDistM += (predictedM - actor.visualDistM) * (1 - Math.exp(-5.0 * dtSec));
         }
-        actor.laneM += (e.laneOffsetM - actor.laneM) * (1 - Math.exp(-6.0 * dtSec));
+        actor.laneM += (e.laneOffsetM - actor.laneM) * (1 - Math.exp(-3.5 * dtSec));
 
         const frame = road.sampleFrame(actor.visualDistM);
         actor.rig.root.visible = true;
@@ -317,11 +436,49 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         }
 
         // 2-tier LOD + smooth opacity fade-out when packets go stale (4s..8s on disconnect)
-        const ageMs = now - e.lastUpdateMs;
+        const ageMs = now - e.lastPacketSeenMs;
         const fadeAlpha = ageMs <= 4000 ? 1 : Math.max(0, 1 - (ageMs - 4000) / 4000);
-        const distToPlayer = Math.abs(actor.visualDistM - playerDistanceM);
-        actor.label.visible = fadeAlpha > 0.05 && (distToPlayer < 95 || e.badge === 'PACER');
-        (actor.label.material as THREE.SpriteMaterial).opacity = fadeAlpha;
+        const distToPlayer = Math.abs(
+          signedLoopDeltaM(actor.visualDistM, playerDistanceM, road.totalDistanceM, road.loopable),
+        );
+
+        // Anti-overlap nameplate policy: always show RoboPacer (elevated above pack),
+        // show LIVE humans cleanly, and limit escort bot pills to nearest 3 within 24m without collision
+        let showLabel = false;
+        if (fadeAlpha > 0.05) {
+          if (e.badge === 'PACER') {
+            showLabel = distToPlayer < 95;
+            actor.label.scale.set(1.72, 0.44, 1);
+            actor.label.position.set(0, 2.52, 0);
+          } else if (e.badge === 'LIVE') {
+            const collides =
+              distToPlayer > 14 &&
+              shownLabels.some(
+                (s) =>
+                  Math.abs(signedLoopDeltaM(actor.visualDistM, s.dist, road.totalDistanceM, road.loopable)) < 3.2 &&
+                  Math.abs(actor.laneM - s.lane) < 0.95,
+              );
+            showLabel = distToPlayer < 65 && !collides;
+            actor.label.scale.set(1.5, 0.39, 1);
+            actor.label.position.set(0, 2.24, 0);
+          } else {
+            const collides = shownLabels.some(
+              (s) =>
+                Math.abs(signedLoopDeltaM(actor.visualDistM, s.dist, road.totalDistanceM, road.loopable)) < 4.2 &&
+                Math.abs(actor.laneM - s.lane) < 1.35,
+            );
+            showLabel = distToPlayer < 24 && shownBotLabels < 3 && !collides;
+            actor.label.scale.set(1.32, 0.34, 1);
+            actor.label.position.set(0, actor.laneM > 1.15 ? 2.22 : 2.02, 0);
+            if (showLabel) shownBotLabels++;
+          }
+        }
+        if (showLabel) {
+          shownLabels.push({ dist: actor.visualDistM, lane: actor.laneM });
+        }
+
+        actor.label.visible = showLabel;
+        (actor.label.material as THREE.SpriteMaterial).opacity = fadeAlpha * 0.94;
         if (actor.label.visible) {
           const lKey = `${e.name}:${e.badge}:${e.wkg.toFixed(1)}`;
           if (actor.lastLabelKey !== lKey) {
@@ -340,7 +497,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         actor.rig.update({
           dtSec,
           cadenceRpm: e.cadenceRpm,
-          speedKmh: e.speedKmh,
+          speedKmh: actor.visualSpeedMs * 3.6,
           powerW: e.powerW,
           ftp: 220,
           gradePct: e.gradePct,

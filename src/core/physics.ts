@@ -160,6 +160,16 @@ function computeBearingDeg(lat1: number, lon1: number, lat2: number, lon2: numbe
   return (Math.atan2(y, x) * (180 / Math.PI) + 360) % 360;
 }
 
+/**
+ * Exact deterministic compass heading (0..360 deg, 0=North, 90=East) for non-GPS synthetic routes.
+ * Matches buildRoad3DPoints() in kinematics.ts AND server/internal/peloton/manager.go bit-for-bit
+ * so player and online RoboPacer bots always experience the EXACT same headwind/tailwind!
+ */
+export function computeSyntheticRouteHeadingDeg(distanceM: number): number {
+  const rad = Math.sin(distanceM * 0.0014) * 0.55 + Math.cos(distanceM * 0.0005) * 0.25;
+  return Number((((((rad * 180) / Math.PI) % 360) + 360) % 360).toFixed(2));
+}
+
 function sampleRoutePoint(
   points: RoutePoint[],
   distanceM: number,
@@ -170,6 +180,7 @@ function sampleRoutePoint(
       gradePct: points[0].gradePct,
       lat: points[0].lat,
       lon: points[0].lon,
+      headingDeg: computeSyntheticRouteHeadingDeg(distanceM),
     };
   }
   if (distanceM <= points[0].distanceM) {
@@ -183,7 +194,7 @@ function sampleRoutePoint(
       headingDeg:
         p0.lat !== undefined && p0.lon !== undefined && p1.lat !== undefined && p1.lon !== undefined
           ? computeBearingDeg(p0.lat, p0.lon, p1.lat, p1.lon)
-          : undefined,
+          : computeSyntheticRouteHeadingDeg(distanceM),
     };
   }
   const last = points[points.length - 1];
@@ -197,7 +208,7 @@ function sampleRoutePoint(
       headingDeg:
         prev.lat !== undefined && prev.lon !== undefined && last.lat !== undefined && last.lon !== undefined
           ? computeBearingDeg(prev.lat, prev.lon, last.lat, last.lon)
-          : undefined,
+          : computeSyntheticRouteHeadingDeg(distanceM),
     };
   }
 
@@ -227,6 +238,8 @@ function sampleRoutePoint(
     lat = p0.lat + (p1.lat - p0.lat) * t;
     lon = p0.lon + (p1.lon - p0.lon) * t;
     headingDeg = computeBearingDeg(p0.lat, p0.lon, p1.lat, p1.lon);
+  } else {
+    headingDeg = computeSyntheticRouteHeadingDeg(distanceM);
   }
 
   return {

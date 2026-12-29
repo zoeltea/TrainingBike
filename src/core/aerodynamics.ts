@@ -25,6 +25,10 @@ export interface AeroDraftResult {
   status: 'front' | 'single_wheel' | 'peloton' | 'deep_peloton';
   /** Estimated watts saved right now compared to riding solo in front */
   wattsSaved: number;
+  /** Current aerodynamic drag power (W) the rider is pushing against air */
+  aeroDragW: number;
+  /** Net wind wattage penalty vs calm air (+ = headwind harder, - = tailwind easier) */
+  windDeltaW: number;
   /** Projected headwind component in m/s (+ = headwind/harder, - = tailwind/faster) */
   headwindMs: number;
   /** Crosswind component in m/s (+ = from right, - = from left) */
@@ -208,6 +212,8 @@ export function evaluateAeroState(params: {
   const fAeroCalmSolo = 0.5 * 1.225 * cda * speedMs * speedMs;
 
   const wattsSaved = Math.max(0, Math.round((fAeroSolo - fAeroDraft) * speedMs));
+  const aeroDragW = Math.max(0, Math.round(fAeroDraft * speedMs));
+  const windDeltaW = Math.round((fAeroSolo - fAeroCalmSolo) * speedMs);
 
   // Hybrid Effective Grade Assist: translate net wind/draft aero difference vs calm solo
   // into a subtle clamped grade delta (±2.5%) so trainers that ignore native windSpeed still feel real!
@@ -221,6 +227,8 @@ export function evaluateAeroState(params: {
     ridersAheadInCone: rawDraft.ridersAheadInCone,
     status: rawDraft.status,
     wattsSaved,
+    aeroDragW,
+    windDeltaW,
     headwindMs: Number(headwindMs.toFixed(2)),
     crosswindMs: Number(crosswindMs.toFixed(2)),
     effectiveGradeDeltaPct,

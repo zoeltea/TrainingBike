@@ -75,6 +75,15 @@ export function CyclistScene3D({
       },
       (entries) => nearbyCallbackRef.current?.(entries),
     );
+    engine.updateTelemetry({
+      distanceM,
+      speedKmh,
+      cadenceRpm,
+      powerW,
+      ftp,
+      gradePct,
+      isRunning,
+    });
     engineRef.current = engine;
 
     const handleResize = () => {
@@ -91,9 +100,9 @@ export function CyclistScene3D({
       engine.dispose();
       engineRef.current = null;
     };
-    // Intentionally initialize WebGL once per mount; route/config/telemetry updates flow via refs below
+    // Re-initialize only when World3DEngine class updates (Vite HMR); runtime props sync via effects below
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, []);
+  }, [World3DEngine]);
 
   // Reload 3D spline when route changes or extends (e.g. Free Ride junction / U-turn / reroute)
   useEffect(() => {

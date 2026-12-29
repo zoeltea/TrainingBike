@@ -19,7 +19,12 @@ import {
   parseHeartRateMeasurement,
   parseIndoorBikeData,
 } from '../ble/parsers';
-import { getRouteStateAtDistance, parseGpxToRoute, solveSpeedMs } from '../physics';
+import {
+  computeSyntheticRouteHeadingDeg,
+  getRouteStateAtDistance,
+  parseGpxToRoute,
+  solveSpeedMs,
+} from '../physics';
 import { computeDraftFactor, evaluateAeroState, projectWindComponents } from '../aerodynamics';
 import { buildOwnerScopedSyncPayload, uploadActivityTelemetry } from '../online/syncEngine';
 import { realtimeClient } from '../online/realtimeClient';
@@ -47,6 +52,8 @@ import {
   shouldRideOutOfSaddle,
   solveCyclistLegIK2D,
 } from '../world3d/kinematics';
+import { computeRoadBankSideCaps } from '../world3d/routeTo3dSpline';
+import { signedLoopDeltaM, stepRemoteRiderDistancePLL } from '../world3d/remoteRiders3d';
 import {
   buildNearbyRiderEntries,
   createInitialBotStates,
@@ -1310,5 +1317,200 @@ describe('Online Audit Regression Tests (P0 Cross-Account Isolation, Telemetry P
       realtimeClient.disconnect();
       (globalThis as unknown as { WebSocket: unknown }).WebSocket = origWS;
     }
+  });
+
+  it('prevents 3D terrain loop-seam wraparound & clamps tight hairpin inside bank offset', () => {
+    const flatLoop = PRESET_ROUTES.find((r) => r.id === 'preset-flat-tempo-loop')!;
+    const pts = buildRoad3DPoints(flatLoop, 1.25);
+    const totalM = pts[pts.length - 1].distanceM;
+
+    // Non-wrapping finite geometry endpoint MUST stay at ~-19km, NEVER wrap back to (0,0,0)!
+    const endFrame = sampleRoadFrameAtDistance(pts, totalM, false);
+    const startFrame = sampleRoadFrameAtDistance(pts, 0, false);
+    const endToStart = Math.hypot(
+      endFrame.position.x - startFrame.position.x,
+      endFrame.position.z - startFrame.position.z,
+    );
+    expect(endToStart).toBeGreaterThan(10000);
+
+    // Sharp right hairpin (radius = 30m) MUST clamp right-side bank cap strictly below 30m
+    const hairpinSamples = Array.from({ length: 40 }, (_, i) => {
+      const angle = (i / 39) * Math.PI; // 180-degree right turn of radius 30m
+      const R = 30;
+      return {
+        dist: i * ((Math.PI * R) / 39),
+        frame: {
+          position: { x: R - Math.cos(angle) * R, y: 0, z: -Math.sin(angle) * R },
+          tangent: { x: Math.sin(angle), y: 0, z: -Math.cos(angle) },
+          right: { x: Math.cos(angle), y: 0, z: Math.sin(angle) },
+          up: { x: 0, y: 1, z: 0 },
+          gradePct: 0,
+          elevationM: 700,
+        },
+      };
+    });
+    const { rightCaps, leftCaps, isClearOfRoad } = computeRoadBankSideCaps(hairpinSamples, 3.85, 130);
+    // Mid-hairpin right cap must stay well inside curvature center (< 22m instead of folding 130m across road!)
+    expect(rightCaps[20]).toBeLessThan(22);
+    // Outer left side can still expand smoothly
+    expect(leftCaps[20]).toBeGreaterThan(rightCaps[20]);
+    // Point directly on road asphalt must fail clearance check
+    expect(isClearOfRoad(hairpinSamples[10].frame.position.x, hairpinSamples[10].frame.position.z, 5)).toBe(false);
+  });
+
+  it('advances peloton riders smoothly with monotonic PLL velocity without surge-brake oscillation', () => {
+    const serverSpeedKmh = 36; // 10.0 m/s
+    let visualDistM = 1000;
+    let visualSpeedMs = 10.0;
+    let serverDistM = 1000;
+    let lastServerTickSec = 0;
+
+    const frameSpeeds: number[] = [];
+    // Simulate 3 seconds at 60 FPS with 250ms server updates (+ slight +/-20ms jitter)
+    const dt = 1 / 60;
+    for (let f = 1; f <= 180; f++) {
+      const t = f * dt;
+      // Server packet arrives every 250ms
+      if (t - lastServerTickSec >= 0.25) {
+        serverDistM += 10.0 * (t - lastServerTickSec);
+        lastServerTickSec = t;
+      }
+      const prevDist = visualDistM;
+      const res = stepRemoteRiderDistancePLL({
+        visualDistM,
+        visualSpeedMs,
+        serverDistM,
+        serverSpeedKmh,
+        elapsedSincePosChangeSec: t - lastServerTickSec,
+        dtSec: dt,
+        totalDistanceM: 20000,
+        loopable: true,
+      });
+      visualDistM = res.visualDistM;
+      visualSpeedMs = res.visualSpeedMs;
+      const instSpeedMs = signedLoopDeltaM(visualDistM, prevDist, 20000, true) / dt;
+      frameSpeeds.push(instSpeedMs);
+    }
+
+    const minSpd = Math.min(...frameSpeeds);
+    const maxSpd = Math.max(...frameSpeeds);
+    // Speed must stay tightly locked near 10.0 m/s (no braking drops, no surges!)
+    expect(minSpd).toBeGreaterThan(9.5);
+    expect(maxSpd).toBeLessThan(10.5);
+
+    // Loop-seam wrap from 19999m -> 2m must advance smoothly forward without snapping backwards!
+    const wrapRes = stepRemoteRiderDistancePLL({
+      visualDistM: 19999.5,
+      visualSpeedMs: 10,
+      serverDistM: 1.5,
+      serverSpeedKmh: 36,
+      elapsedSincePosChangeSec: 0,
+      dtSec: 1 / 60,
+      totalDistanceM: 20000,
+      loopable: true,
+    });
+    expect(wrapRes.hardSnapped).toBe(false);
+    expect(signedLoopDeltaM(wrapRes.visualDistM, 19999.5, 20000, true)).toBeGreaterThan(0);
+  });
+
+  it('enforces symmetric wind heading and front-breaking-wind penalty vs peloton draft', () => {
+    const flatLoop = PRESET_ROUTES.find((r) => r.id === 'preset-flat-tempo-loop')!;
+    const rs = getRouteStateAtDistance(flatLoop, 13880);
+    expect(rs.headingDeg).toBeDefined();
+    expect(rs.headingDeg).toBeCloseTo(computeSyntheticRouteHeadingDeg(13880), 2);
+
+    const wind = { speedKmh: 10, fromDeg: 35, gustKmh: 10, preset: 'breeze' as const };
+
+    // Rider breaking wind in FRONT (no bots ahead) vs drafting inside peloton at IDENTICAL 3.0 W/kg (210W)
+    const aeroFront = evaluateAeroState({
+      speedKmh: 33,
+      cda: 0.32,
+      riderWeightKg: 70,
+      bikeWeightKg: 8.5,
+      headingDeg: rs.headingDeg,
+      wind,
+      playerDistanceM: 13880,
+      playerLaneM: 1.12,
+      candidates: [
+        { id: 'pacer', distanceM: 13868, laneOffsetM: 0.65 }, // behind player (-12m)
+      ],
+      route: flatLoop,
+      prevDraftFactor: 0,
+      dtSec: 1,
+    });
+    const aeroPeloton = evaluateAeroState({
+      speedKmh: 33,
+      cda: 0.32,
+      riderWeightKg: 70,
+      bikeWeightKg: 8.5,
+      headingDeg: rs.headingDeg,
+      wind,
+      playerDistanceM: 13880,
+      playerLaneM: 1.12,
+      candidates: [
+        { id: 'pacer', distanceM: 13882.2, laneOffsetM: 0.9 },
+        { id: 'escort-1', distanceM: 13884.5, laneOffsetM: 1.25 },
+        { id: 'escort-2', distanceM: 13886.8, laneOffsetM: 1.0 },
+      ],
+      route: flatLoop,
+      prevDraftFactor: 0.35,
+      dtSec: 1,
+    });
+
+    expect(aeroFront.draftFactor).toBe(0);
+    expect(aeroFront.aeroDragW).toBeGreaterThan(100);
+    expect(aeroPeloton.draftFactor).toBeGreaterThan(0.3);
+    expect(aeroFront.effectiveGradeDeltaPct).toBeGreaterThan(aeroPeloton.effectiveGradeDeltaPct + 0.5);
+
+    // At identical 210W (3.0 W/kg), pulling in FRONT must be >= 4 km/h SLOWER than drafting in peloton!
+    const front30Kmh =
+      solveSpeedMs({
+        powerW: 210,
+        gradePct: 0,
+        riderWeightKg: 70,
+        bikeWeightKg: 8.5,
+        cda: 0.32,
+        crr: 0.004,
+        headwindMs: aeroFront.headwindMs,
+        draftFactor: aeroFront.draftFactor,
+      }) * 3.6;
+    const draft30Kmh =
+      solveSpeedMs({
+        powerW: 210,
+        gradePct: 0,
+        riderWeightKg: 70,
+        bikeWeightKg: 8.5,
+        cda: 0.32,
+        crr: 0.004,
+        headwindMs: aeroPeloton.headwindMs,
+        draftFactor: aeroPeloton.draftFactor,
+      }) * 3.6;
+    expect(draft30Kmh - front30Kmh).toBeGreaterThan(4.0);
+
+    // At 1.6 W/kg (112W) in front, rider MUST be >= 6 km/h SLOWER than 3.0 W/kg Pacer (204W) in same wind!
+    const front16Kmh =
+      solveSpeedMs({
+        powerW: 112,
+        gradePct: 0,
+        riderWeightKg: 70,
+        bikeWeightKg: 8.5,
+        cda: 0.32,
+        crr: 0.004,
+        headwindMs: aeroFront.headwindMs,
+        draftFactor: 0,
+      }) * 3.6;
+    const pacer30Kmh =
+      solveSpeedMs({
+        powerW: 204,
+        gradePct: 0,
+        riderWeightKg: 68,
+        bikeWeightKg: 8.5,
+        cda: 0.32,
+        crr: 0.004,
+        headwindMs: aeroFront.headwindMs,
+        draftFactor: 0,
+      }) * 3.6;
+    expect(pacer30Kmh - front16Kmh).toBeGreaterThan(6.0);
+    expect(front16Kmh).toBeLessThan(27.0);
   });
 });

@@ -1494,7 +1494,9 @@ export const useAppStore = create<AppState>((set, get) => ({
         }
       } else if (s.rideMode === 'sim' || s.rideMode === 'freeride') {
         const hybridBonus = s.profile.hybridAeroAssist !== false ? aero.effectiveGradeDeltaPct : 0;
-        const scaledGrade = (gradePct + hybridBonus) * (s.profile.trainerDifficulty / 100);
+        // Apply trainerDifficulty only to road climb slope, keeping full aerodynamic wind/draft
+        // resistance change (±2.5% clamped) so stepping out to break the wind is clearly felt on pedals!
+        const scaledGrade = gradePct * (s.profile.trainerDifficulty / 100) + hybridBonus;
         const effCw = Number((0.51 * (1 - aero.draftFactor)).toFixed(2));
         void sensorManager.sendSimParameters({
           gradePct: scaledGrade,

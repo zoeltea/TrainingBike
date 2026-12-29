@@ -79,9 +79,26 @@ type pelotonState struct {
 	cfg           tierConfig
 	leadDistM     float64
 	speedKmh      float64
+	lastStepTime  time.Time
 	wind          WindState
 	bots          []pelotonBot
 	humanCountFn  func(roomID string) int
+}
+
+// liveLeadDist extrapolates the continuous peloton position between sim ticks so every WS broadcast
+// receives exact non-duplicate sub-tick coordinates (eliminating surge-brake aliasing on clients).
+func (ps *pelotonState) liveLeadDist(now time.Time) float64 {
+	dt := now.Sub(ps.lastStepTime).Seconds()
+	if dt < 0 {
+		dt = 0
+	} else if dt > 0.5 {
+		dt = 0.5
+	}
+	d := ps.leadDistM + (ps.speedKmh/3.6)*dt
+	if ps.cfg.LoopLengthM > 0 && d >= ps.cfg.LoopLengthM {
+		d = math.Mod(d, ps.cfg.LoopLengthM)
+	}
+	return d
 }
 
 var escortNames = []string{
@@ -107,13 +124,13 @@ type Manager struct {
 
 func NewManager(humanCountFn func(roomID string) int) *Manager {
 	configs := []tierConfig{
-		{"pacer-10", "Pacer 1.0", 1.0, "Z1 Active Recovery", "22–24 km/h", "#94a3b8", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 18000, 1200, 8, 90},
-		{"pacer-15", "Pacer 1.5", 1.5, "Z1–Z2 Easy Spin", "26–28 km/h", "#38bdf8", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 18000, 4000, 10, 75},
-		{"pacer-20", "Pacer 2.0", 2.0, "Z2 Endurance", "29–32 km/h", "#3b82f6", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 18000, 7200, 12, 45},
-		{"pacer-25", "Pacer 2.5", 2.5, "Z2–Z3 Tempo Ringan", "33–35 km/h", "#10b981", "preset-rshs-lembang", "RS Hasan Sadikin → Lembang", 13190, 900, 10, 15},
-		{"pacer-30", "Pacer 3.0", 3.0, "Z3 Tempo", "36–38 km/h", "#eab308", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 18000, 11400, 14, 180},
-		{"pacer-35", "Pacer 3.5", 3.5, "Z3–Z4 Sweetspot", "38–41 km/h", "#f05423", "preset-rolling-hills", "Bandung Rolling Hills", 21000, 2600, 16, 220},
-		{"pacer-40", "Pacer 4.0", 4.0, "Z4 Threshold / Race", "41–44 km/h", "#ef4444", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 18000, 14800, 18, 0},
+		{"pacer-10", "Pacer 1.0", 1.0, "Z1 Active Recovery", "21–24 km/h", "#94a3b8", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 20000, 1200, 6, 85},
+		{"pacer-15", "Pacer 1.5", 1.5, "Z1–Z2 Easy Spin", "24–27 km/h", "#38bdf8", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 20000, 4000, 8, 65},
+		{"pacer-20", "Pacer 2.0", 2.0, "Z2 Endurance", "27–30 km/h", "#3b82f6", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 20000, 7200, 9, 45},
+		{"pacer-25", "Pacer 2.5", 2.5, "Z2–Z3 Tempo Climb", "17–24 km/h", "#10b981", "preset-rshs-lembang", "RS Hasan Sadikin → Lembang", 13190, 900, 9, 20},
+		{"pacer-30", "Pacer 3.0", 3.0, "Z3 Tempo", "31–35 km/h", "#eab308", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 20000, 11400, 10, 35},
+		{"pacer-35", "Pacer 3.5", 3.5, "Z3–Z4 Sweetspot", "32–37 km/h", "#f05423", "preset-rolling-hills", "Bandung Rolling Hills", 22000, 2600, 12, 320},
+		{"pacer-40", "Pacer 4.0", 4.0, "Z4 Threshold / Race", "34–38 km/h", "#ef4444", "preset-flat-tempo-loop", "Coastal Flat Tempo Loop", 20000, 14800, 14, 10},
 	}
 
 	m := &Manager{
@@ -160,22 +177,26 @@ func NewManager(humanCountFn func(roomID string) int) *Manager {
 			}
 		}
 
-		// Initial flat estimate speed
+		initWind := ComputeDynamicWind(cfg.BaseWindKmh, cfg.BaseWindDeg, presetForWind(cfg.BaseWindKmh), 0)
+		initHw := HeadwindMs(initWind, approximateHeading(cfg.RouteID, cfg.StartDistM))
+		initGrade := approximateGrade(cfg.RouteID, cfg.StartDistM)
 		initSpd := SolveSpeedMs(AeroParams{
 			PowerW:      cfg.TargetWkg * 68,
-			GradePct:    0,
+			GradePct:    initGrade,
 			RiderWeight: 68,
 			BikeWeight:  8.5,
 			CdA:         0.32,
 			Crr:         0.004,
-			DraftFactor: 0.12,
+			HeadwindMs:  initHw,
+			DraftFactor: 0.0, // RoboPacer Leader breaks the wind at the front (fair vs player pulling front!)
 		}) * 3.6
 
 		ps := &pelotonState{
 			cfg:          cfg,
 			leadDistM:    cfg.StartDistM,
-			speedKmh:     math.Round(initSpd*10) / 10,
-			wind:         ComputeDynamicWind(cfg.BaseWindKmh, cfg.BaseWindDeg, presetForWind(cfg.BaseWindKmh), 0),
+			speedKmh:     math.Round(initSpd*100) / 100,
+			lastStepTime: time.Now(),
+			wind:         initWind,
 			bots:         bots,
 			humanCountFn: humanCountFn,
 		}
@@ -206,7 +227,7 @@ func presetForWind(kmh float64) string {
 
 func (m *Manager) Start() {
 	go func() {
-		ticker := time.NewTicker(500 * time.Millisecond)
+		ticker := time.NewTicker(100 * time.Millisecond)
 		defer ticker.Stop()
 		last := time.Now()
 		for {
@@ -217,7 +238,7 @@ func (m *Manager) Start() {
 				dt := now.Sub(last).Seconds()
 				last = now
 				elapsed := now.Sub(m.startTime).Seconds()
-				m.step(dt, elapsed)
+				m.step(dt, elapsed, now)
 			}
 		}
 	}()
@@ -227,9 +248,9 @@ func (m *Manager) Stop() {
 	close(m.stopCh)
 }
 
-func (m *Manager) step(dtSec, elapsedSec float64) {
+func (m *Manager) step(dtSec, elapsedSec float64, now time.Time) {
 	if dtSec <= 0 || dtSec > 5 {
-		dtSec = 0.5
+		dtSec = 0.1
 	}
 	m.mu.Lock()
 	defer m.mu.Unlock()
@@ -252,7 +273,7 @@ func (m *Manager) step(dtSec, elapsedSec float64) {
 			CdA:         0.32,
 			Crr:         0.004,
 			HeadwindMs:  hw,
-			DraftFactor: 0.08, // Leader mostly breaks the wind
+			DraftFactor: 0.0, // RoboPacer Leader breaks full wind at front — identical physics to human rider in front!
 		})
 		// Smooth inertia
 		targetKmh := spdMs * 3.6
@@ -261,11 +282,51 @@ func (m *Manager) step(dtSec, elapsedSec float64) {
 		if ps.leadDistM >= ps.cfg.LoopLengthM {
 			ps.leadDistM = math.Mod(ps.leadDistM, ps.cfg.LoopLengthM)
 		}
+		ps.lastStepTime = now
 	}
 }
 
+type gradeSeg struct {
+	endM     float64
+	gradePct float64
+}
+
+var flatTempoSegments = []gradeSeg{
+	{3000, 0.0}, {4500, 0.8}, {6000, -0.8}, {10000, 0.2},
+	{11200, 1.5}, {13000, -1.0}, {16500, 0.0}, {18000, 1.0}, {20000, -0.75},
+}
+
+var rollingHillsSegments = []gradeSeg{
+	{2000, 0.5}, {3800, 4.2}, {5000, -3.5}, {6500, 1.0}, {8700, 5.5},
+	{9500, 2.0}, {11500, -4.5}, {13000, 0.5}, {14600, 6.8}, {17000, -5.0},
+	{19000, 3.0}, {20500, -2.5}, {22000, 0.0},
+}
+
+func samplePiecewiseGrade(segs []gradeSeg, distM float64) float64 {
+	for _, s := range segs {
+		if distM <= s.endM {
+			return s.gradePct
+		}
+	}
+	return segs[len(segs)-1].gradePct
+}
+
+// approximateGrade mirrors the exact frontend route grade profiles (src/core/routes/presets.ts)
+// so online RoboPacer bots and human players climb and descend the exact same hills together.
 func approximateGrade(routeID string, distM float64) float64 {
 	switch routeID {
+	case "preset-flat-tempo-loop":
+		d := math.Mod(distM, 20000)
+		if d < 0 {
+			d += 20000
+		}
+		return samplePiecewiseGrade(flatTempoSegments, d)
+	case "preset-rolling-hills":
+		d := math.Mod(distM, 22000)
+		if d < 0 {
+			d += 22000
+		}
+		return samplePiecewiseGrade(rollingHillsSegments, d)
 	case "preset-rshs-lembang":
 		if distM < 2000 {
 			return 1.8
@@ -277,23 +338,29 @@ func approximateGrade(routeID string, distM float64) float64 {
 			return 5.4
 		}
 		return 3.0
-	case "preset-rolling-hills":
-		return 4.5 * math.Sin(distM*0.0012)
 	default:
-		return 0.4 * math.Sin(distM*0.0009)
+		return 0.0
 	}
 }
 
+// approximateHeading matches computeSyntheticRouteHeadingDeg() in src/core/physics.ts
+// AND buildRoad3DPoints() in src/core/world3d/kinematics.ts bit-for-bit!
 func approximateHeading(routeID string, distM float64) float64 {
 	if routeID == "preset-rshs-lembang" {
-		return 15 // North-Northeast climb toward Lembang
+		return 8.0 // North-Northeast climb toward Lembang
 	}
-	return math.Mod(distM*0.02, 360)
+	rad := math.Sin(distM*0.0014)*0.55 + math.Cos(distM*0.0005)*0.25
+	deg := math.Mod(rad*180.0/math.Pi, 360.0)
+	if deg < 0 {
+		deg += 360.0
+	}
+	return deg
 }
 
 func (m *Manager) ListInfos() []PelotonTierInfo {
 	m.mu.RLock()
 	defer m.mu.RUnlock()
+	now := time.Now()
 	out := make([]PelotonTierInfo, 0, len(m.tiers))
 	for _, ps := range m.tiers {
 		roomID := RoomIDForTier(ps.cfg.TierID)
@@ -301,6 +368,7 @@ func (m *Manager) ListInfos() []PelotonTierInfo {
 		if m.humanCountFn != nil {
 			humans = m.humanCountFn(roomID)
 		}
+		liveLead := ps.liveLeadDist(now)
 		out = append(out, PelotonTierInfo{
 			TierID:          ps.cfg.TierID,
 			Name:            ps.cfg.Name,
@@ -314,8 +382,8 @@ func (m *Manager) ListInfos() []PelotonTierInfo {
 			BotCount:        BotsPerPeloton,
 			HumanCount:      humans,
 			TotalPackCount:  BotsPerPeloton + humans,
-			LeadDistanceM:   math.Round(ps.leadDistM*10) / 10,
-			CurrentSpeedKmh: math.Round(ps.speedKmh*10) / 10,
+			LeadDistanceM:   math.Round(liveLead*100) / 100,
+			CurrentSpeedKmh: math.Round(ps.speedKmh*100) / 100,
 			Wind:            ps.wind,
 		})
 	}
@@ -334,6 +402,7 @@ func (m *Manager) GetTierInfo(tierID string) (PelotonTierInfo, bool) {
 	if m.humanCountFn != nil {
 		humans = m.humanCountFn(roomID)
 	}
+	liveLead := ps.liveLeadDist(time.Now())
 	return PelotonTierInfo{
 		TierID:          ps.cfg.TierID,
 		Name:            ps.cfg.Name,
@@ -347,8 +416,8 @@ func (m *Manager) GetTierInfo(tierID string) (PelotonTierInfo, bool) {
 		BotCount:        BotsPerPeloton,
 		HumanCount:      humans,
 		TotalPackCount:  BotsPerPeloton + humans,
-		LeadDistanceM:   math.Round(ps.leadDistM*10) / 10,
-		CurrentSpeedKmh: math.Round(ps.speedKmh*10) / 10,
+		LeadDistanceM:   math.Round(liveLead*100) / 100,
+		CurrentSpeedKmh: math.Round(ps.speedKmh*100) / 100,
 		Wind:            ps.wind,
 	}, true
 }
@@ -361,12 +430,14 @@ func (m *Manager) GetRoomBots(roomID string) ([]BotSnapshot, WindState, float64,
 	if !ok {
 		return nil, WindState{}, 0, false
 	}
-	elapsed := time.Since(m.startTime).Seconds()
+	now := time.Now()
+	elapsed := now.Sub(m.startTime).Seconds()
+	liveLead := ps.liveLeadDist(now)
 	out := make([]BotSnapshot, len(ps.bots))
-	grade := approximateGrade(ps.cfg.RouteID, ps.leadDistM)
+	grade := approximateGrade(ps.cfg.RouteID, liveLead)
 	for i, b := range ps.bots {
 		sway := 0.14 * math.Sin(elapsed*0.55+b.PhaseSeed)
-		dist := ps.leadDistM + b.OffsetBehindM
+		dist := liveLead + b.OffsetBehindM
 		if dist < 0 {
 			dist += ps.cfg.LoopLengthM
 		}
@@ -381,8 +452,8 @@ func (m *Manager) GetRoomBots(roomID string) ([]BotSnapshot, WindState, float64,
 			Role:     b.Role,
 			Wkg:      math.Round(wkg*100) / 100,
 			PowerW:   int(math.Round(wkg * b.WeightKg)),
-			DistM:    math.Round(dist*10) / 10,
-			SpeedKmh: math.Round(ps.speedKmh*10) / 10,
+			DistM:    math.Round(dist*100) / 100,
+			SpeedKmh: math.Round(ps.speedKmh*100) / 100,
 			Cadence:  b.BaseCadence + int(math.Round(2*math.Sin(elapsed*0.8+b.PhaseSeed))),
 			GradePct: math.Round(grade*10) / 10,
 			LaneM:    math.Round((b.LaneOffsetM+sway)*100) / 100,

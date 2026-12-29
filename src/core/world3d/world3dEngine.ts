@@ -81,6 +81,9 @@ export class World3DEngine {
   private onNearbyRiders?: (entries: NearbyRiderEntry[]) => void;
   private lastNearbyEmitSec = -10;
   private activeRouteId = '';
+  private lastSyncedBatchSeq = -1;
+  private lastRiderWorldPos = new THREE.Vector3();
+  private hasLastRiderWorldPos = false;
 
   private config: World3DConfig;
   private telemetry: World3DLiveTelemetry = {
@@ -237,8 +240,10 @@ export class World3DEngine {
     this.lastTelemetryDistM = this.telemetry.distanceM;
     this.lastTelemetryRecvMs = performance.now();
     this.lastNearbyEmitSec = -10;
+    this.lastSyncedBatchSeq = -1;
     this.cameraPosInitialized = false;
     this.riderQuatInitialized = false;
+    this.hasLastRiderWorldPos = false;
   }
 
   updateTelemetry(next: World3DLiveTelemetry): void {
@@ -418,6 +423,22 @@ export class World3DEngine {
     const riderY = frame.position.y + frame.right.y * laneOffset;
     const riderZ = frame.position.z + frame.right.z * laneOffset;
 
+    // Detect intentional world-space teleport (e.g. crossing lap seam on loopable synthetic route)
+    // so camera & bike snap cleanly instead of flying kilometers across the sky!
+    if (this.hasLastRiderWorldPos) {
+      const jumpDist = Math.hypot(
+        riderX - this.lastRiderWorldPos.x,
+        riderY - this.lastRiderWorldPos.y,
+        riderZ - this.lastRiderWorldPos.z,
+      );
+      if (jumpDist > 35) {
+        this.cameraPosInitialized = false;
+        this.riderQuatInitialized = false;
+      }
+    }
+    this.lastRiderWorldPos.set(riderX, riderY, riderZ);
+    this.hasLastRiderWorldPos = true;
+
     this.cyclist.root.position.set(riderX, riderY, riderZ);
 
     // Strictly right-handed rotation basis (det = +1) smoothly slerped for silky cornering
@@ -464,13 +485,21 @@ export class World3DEngine {
 
     if (this.remoteRiders) {
       if (hasLiveFeed) {
-        this.remoteRiders.syncFromServer(
-          onlineState.onlineBots,
-          onlineState.onlineRiders,
-          onlineState.user?.id,
-        );
-      } else if (!inOnlineRoom) {
-        this.remoteRiders.syncFromServer([], [], undefined);
+        // CRITICAL: Only sync when a genuinely NEW WebSocket batch arrived!
+        // Calling syncFromServer at 60 FPS with stale arrays previously overwrote lastUpdateMs
+        // every 16ms, disabling dead-reckoning and causing surge-brake-surge jerky peloton motion!
+        if (onlineState.lastBatchSeq !== this.lastSyncedBatchSeq) {
+          this.lastSyncedBatchSeq = onlineState.lastBatchSeq;
+          this.remoteRiders.syncFromServer(
+            onlineState.onlineBots,
+            onlineState.onlineRiders,
+            onlineState.user?.id,
+            onlineState.lastBatchRecvPerfMs || nowMs,
+          );
+        }
+      } else if (!inOnlineRoom && this.lastSyncedBatchSeq !== -1) {
+        this.lastSyncedBatchSeq = -1;
+        this.remoteRiders.syncFromServer([], [], undefined, nowMs);
       }
       // Note: while inOnlineRoom && wsState === 'reconnecting', we do NOT wipe entries immediately;
       // remoteRiders.update() smoothly dead-reckons & fades out stale riders (4s..8s) until reconnect!
@@ -501,6 +530,16 @@ export class World3DEngine {
       if (this.onNearbyRiders && this.elapsedSec - this.lastNearbyEmitSec >= 0.45) {
         this.lastNearbyEmitSec = this.elapsedSec;
         if (inOnlineRoom) {
+          const totalM = this.road.totalDistanceM;
+          const isLoop = this.road.loopable;
+          const wrapDelta = (targetM: number) => {
+            let d = targetM - this.visualDistanceM;
+            if (isLoop && totalM > 1) {
+              const half = totalM * 0.5;
+              d = (((d + half) % totalM) + totalM) % totalM - half;
+            }
+            return d;
+          };
           const merged: NearbyRiderEntry[] = [
             {
               id: 'player',
@@ -514,32 +553,34 @@ export class World3DEngine {
             },
             ...(hasLiveFeed
               ? [
-                  ...onlineState.onlineBots.map((b) => ({
-                    id: b.uid,
-                    name: b.name,
-                    role: (b.role === 'pacer' ? 'pacer' : 'rider') as NearbyRiderEntry['role'],
-                    isPlayer: false,
-                    deltaM: Math.round(b.d - this.visualDistanceM),
-                    gapSec: Number(
-                      ((b.d - this.visualDistanceM) / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1),
-                    ),
-                    wPerKg: b.wkg,
-                    jerseyColor: b.jersey,
-                  })),
+                  ...onlineState.onlineBots.map((b) => {
+                    const dm = wrapDelta(b.d);
+                    return {
+                      id: b.uid,
+                      name: b.name,
+                      role: (b.role === 'pacer' ? 'pacer' : 'rider') as NearbyRiderEntry['role'],
+                      isPlayer: false,
+                      deltaM: Math.round(dm),
+                      gapSec: Number((dm / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1)),
+                      wPerKg: b.wkg,
+                      jerseyColor: b.jersey,
+                    };
+                  }),
                   ...onlineState.onlineRiders
                     .filter((r) => r.uid !== onlineState.user?.id)
-                    .map((r) => ({
-                      id: r.uid,
-                      name: r.name,
-                      role: 'rider' as NearbyRiderEntry['role'],
-                      isPlayer: false,
-                      deltaM: Math.round(r.d - this.visualDistanceM),
-                      gapSec: Number(
-                        ((r.d - this.visualDistanceM) / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1),
-                      ),
-                      wPerKg: r.wkg,
-                      jerseyColor: r.jersey,
-                    })),
+                    .map((r) => {
+                      const dm = wrapDelta(r.d);
+                      return {
+                        id: r.uid,
+                        name: r.name,
+                        role: 'rider' as NearbyRiderEntry['role'],
+                        isPlayer: false,
+                        deltaM: Math.round(dm),
+                        gapSec: Number((dm / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1)),
+                        wPerKg: r.wkg,
+                        jerseyColor: r.jersey,
+                      };
+                    }),
                 ]
               : []),
           ]
@@ -651,18 +692,17 @@ export class World3DEngine {
         riderZ - frame.tangent.z * 1.5 + frame.up.z * 1.08,
       );
     } else if (mode === 'drone') {
-      // Sweeping elevated helicopter/drone aerial angle showcasing road, cliffs & highland horizon
-      const drift = Math.sin(this.elapsedSec * 0.18) * 1.4;
-      const lat = 5.2 + drift;
+      // Sweeping elevated helicopter/drone aerial angle centered behind the road with rider locked dead-center
+      const sway = Math.sin(this.elapsedSec * 0.22) * 1.8;
       this.desiredCamPos.set(
-        riderX - frame.tangent.x * 8.5 - frame.right.x * lat + frame.up.x * 7.8,
-        riderY - frame.tangent.y * 8.5 - frame.right.y * lat + frame.up.y * 7.8,
-        riderZ - frame.tangent.z * 8.5 - frame.right.z * lat + frame.up.z * 7.8,
+        riderX - frame.tangent.x * 8.6 + frame.right.x * sway + frame.up.x * 7.2,
+        riderY - frame.tangent.y * 8.6 + frame.right.y * sway + frame.up.y * 7.2,
+        riderZ - frame.tangent.z * 8.6 + frame.right.z * sway + frame.up.z * 7.2,
       );
       this.desiredLookAt.set(
-        riderX + frame.tangent.x * 14 + frame.up.x * 1.1,
-        riderY + frame.tangent.y * 14 + frame.up.y * 1.1,
-        riderZ + frame.tangent.z * 14 + frame.up.z * 1.1,
+        riderX + frame.up.x * 0.95,
+        riderY + frame.up.y * 0.95,
+        riderZ + frame.up.z * 0.95,
       );
     } else if (mode === 'aero') {
       this.desiredCamPos.set(
@@ -697,8 +737,10 @@ export class World3DEngine {
       this.smoothLookAt.copy(this.desiredLookAt);
       this.cameraPosInitialized = true;
     } else {
-      const posAlpha = 1 - Math.exp(-8.5 * dtSec);
-      const lookAlpha = 1 - Math.exp(-10.5 * dtSec);
+      const posLambda = mode === 'drone' ? 14.0 : 8.5;
+      const lookLambda = mode === 'drone' ? 28.0 : 10.5;
+      const posAlpha = 1 - Math.exp(-posLambda * dtSec);
+      const lookAlpha = 1 - Math.exp(-lookLambda * dtSec);
       this.camera.position.lerp(this.desiredCamPos, posAlpha);
       this.smoothLookAt.lerp(this.desiredLookAt, lookAlpha);
     }
