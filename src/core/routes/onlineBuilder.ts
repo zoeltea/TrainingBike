@@ -1,5 +1,8 @@
-import type { Route, RouteLandmark, RoutePoint } from '../../types/cycling';
+import type { OpenMapNode } from './bandungNetworkData';
+import type { Route, RouteLandmark, SavedLocation } from '../../types/cycling';
 import { buildRouteMetrics } from '../physics';
+import { computeRoutePointsWithLocalDem } from './localDem';
+import { buildSavedLocationFromSearch } from './locationClassifier';
 
 interface NominatimHit {
   lat: string;
@@ -26,14 +29,35 @@ function parseCoordinateOrGoogleMapsLink(input: string): { lat: number; lon: num
   return null;
 }
 
-async function geocodePlace(query: string): Promise<{ lat: number; lon: number; label: string }> {
+interface ResolvedPlace {
+  lat: number;
+  lon: number;
+  label: string;
+  displayName?: string;
+  geocodedQuery?: string;
+}
+
+async function geocodePlace(
+  query: string | OpenMapNode | SavedLocation,
+  signal?: AbortSignal,
+): Promise<ResolvedPlace> {
+  if (typeof query !== 'string') {
+    return { lat: query.lat, lon: query.lon, label: query.name };
+  }
   const direct = parseCoordinateOrGoogleMapsLink(query);
   if (direct) {
-    return { lat: direct.lat, lon: direct.lon, label: `${direct.lat.toFixed(4)}, ${direct.lon.toFixed(4)}` };
+    return {
+      lat: direct.lat,
+      lon: direct.lon,
+      label: `${direct.lat.toFixed(4)}, ${direct.lon.toFixed(4)}`,
+      displayName: `${direct.lat.toFixed(4)}, ${direct.lon.toFixed(4)}`,
+      geocodedQuery: query,
+    };
   }
 
   const url = `https://nominatim.openstreetmap.org/search?format=json&limit=1&q=${encodeURIComponent(query)}`;
   const res = await fetch(url, {
+    signal,
     headers: { Accept: 'application/json' },
   });
   if (!res.ok) {
@@ -47,6 +71,8 @@ async function geocodePlace(query: string): Promise<{ lat: number; lon: number; 
     lat: Number(hits[0].lat),
     lon: Number(hits[0].lon),
     label: hits[0].display_name.split(',')[0].trim(),
+    displayName: hits[0].display_name,
+    geocodedQuery: query,
   };
 }
 
@@ -61,42 +87,96 @@ function haversineMeters(lon1: number, lat1: number, lon2: number, lat2: number)
   return 2 * R * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a));
 }
 
-/**
- * Fetch a real-world road route + real DEM elevation profile from place names,
- * coordinates, or Google Maps links, then return an offline-ready Route for IndexedDB.
- */
-export async function fetchRealWorldRoute(
-  originInput: string,
-  destinationInput: string,
-  customName?: string,
-): Promise<Route> {
-  const start = await geocodePlace(originInput);
-  const end = await geocodePlace(destinationInput);
+function isSurapatiMokoLeg(aLabel: string, bLabel: string): boolean {
+  const pair = [aLabel.toLowerCase(), bLabel.toLowerCase()];
+  return (
+    pair.some((s) => s.includes('surapati core')) &&
+    pair.some((s) => s.includes('bukit moko'))
+  );
+}
 
+/**
+ * Build the OSRM semicolon-separated coordinate list for 2..N stops,
+ * inserting the Jalan Padasuka waypoint between any consecutive Surapati Core <-> Bukit Moko leg when requested.
+ */
+export function buildMultiStopOsrmCoords(
+  places: Array<{ lat: number; lon: number; label: string }>,
+  viaPadasuka = false,
+): string {
+  const parts: string[] = [];
+  for (let i = 0; i < places.length; i++) {
+    const p = places[i];
+    parts.push(`${p.lon},${p.lat}`);
+    if (viaPadasuka && i < places.length - 1 && isSurapatiMokoLeg(p.label, places[i + 1].label)) {
+      // Stay on Jalan Padasuka outside the entrance to Saung Angklung Udjo.
+      parts.push('107.654332,-6.898844');
+    }
+  }
+  return parts.join(';');
+}
+
+/**
+ * Fetch a real-world multi-stop road route (A -> B -> C -> ... -> N) + 100% LOCAL SRTM DEM elevation profile
+ * from place names, coordinates, Google Maps links, or saved Bandung Raya nodes.
+ */
+export async function fetchRealWorldMultiStopRoute(
+  stopsInput: Array<string | OpenMapNode | SavedLocation>,
+  customName?: string,
+  viaPadasuka = false,
+  signal?: AbortSignal,
+  onLocationGeocoded?: (saved: SavedLocation) => void,
+): Promise<Route> {
+  if (stopsInput.length < 2) {
+    throw new Error('Minimal dibutuhkan 2 titik (Titik Awal dan Tujuan).');
+  }
+
+  const resolved: ResolvedPlace[] = [];
+  for (const stop of stopsInput) {
+    const place = await geocodePlace(stop, signal);
+    resolved.push(place);
+    if (onLocationGeocoded && place.geocodedQuery) {
+      onLocationGeocoded(
+        buildSavedLocationFromSearch({
+          query: place.geocodedQuery,
+          label: place.label,
+          displayName: place.displayName,
+          lat: place.lat,
+          lon: place.lon,
+        }),
+      );
+    }
+  }
+
+  const coordList = buildMultiStopOsrmCoords(resolved, viaPadasuka);
   const osrmUrl =
     `https://router.project-osrm.org/route/v1/driving/` +
-    `${start.lon},${start.lat};${end.lon},${end.lat}` +
-    `?overview=full&geometries=geojson&steps=false`;
+    `${coordList}` +
+    `?overview=full&geometries=geojson&steps=true`;
 
-  const routeRes = await fetch(osrmUrl);
+  const routeRes = await fetch(osrmUrl, { signal });
   if (!routeRes.ok) {
     throw new Error(`Layanan routing gagal (HTTP ${routeRes.status}).`);
   }
   const routeJson = (await routeRes.json()) as {
-    routes?: Array<{ geometry: { coordinates: [number, number][] } }>;
+    routes?: Array<{
+      distance?: number;
+      geometry: { coordinates: [number, number][] };
+      legs?: Array<{ distance?: number; steps: Array<{ name: string; distance: number }> }>;
+    }>;
   };
 
-  const coords = routeJson.routes?.[0]?.geometry?.coordinates;
+  const osrmRoute = routeJson.routes?.[0];
+  const coords = osrmRoute?.geometry?.coordinates;
   if (!coords || coords.length < 2) {
-    throw new Error('Tidak ditemukan jalur jalan raya antara dua titik tersebut.');
+    throw new Error('Tidak ditemukan jalur jalan raya yang menghubungkan seluruh titik tersebut.');
   }
 
-  // Downsample to ~75m spacing (max ~250 points for long routes)
+  // Downsample smoothly (min 15m spacing, up to ~280 points for multi-stop routes)
   let rawTotalM = 0;
   for (let i = 1; i < coords.length; i++) {
     rawTotalM += haversineMeters(coords[i - 1][0], coords[i - 1][1], coords[i][0], coords[i][1]);
   }
-  const spacingM = Math.max(75, Math.round(rawTotalM / 220));
+  const spacingM = Math.max(15, Math.round(rawTotalM / 280));
 
   const sampled: Array<{ lon: number; lat: number; distanceM: number }> = [
     { lon: coords[0][0], lat: coords[0][1], distanceM: 0 },
@@ -111,77 +191,93 @@ export async function fetchRealWorldRoute(
     }
   }
 
-  // Fetch real terrain elevations from Open-Meteo Copernicus DEM in batches of 90
-  const elevations: number[] = [];
-  for (let i = 0; i < sampled.length; i += 90) {
-    const batch = sampled.slice(i, i + 90);
-    const lats = batch.map((p) => p.lat.toFixed(6)).join(',');
-    const lons = batch.map((p) => p.lon.toFixed(6)).join(',');
-    const eleRes = await fetch(
-      `https://api.open-meteo.com/v1/elevation?latitude=${lats}&longitude=${lons}`,
-    );
-    if (!eleRes.ok) {
-      throw new Error(`Gagal mengambil data elevasi (HTTP ${eleRes.status}).`);
+  // Compute real terrain elevations 100% locally from bundled SRTM DEM grid (no Open-Meteo API calls!)
+  const points = await computeRoutePointsWithLocalDem(sampled);
+  const finalTotalDistM = points[points.length - 1]?.distanceM ?? 0;
+
+  const legs = osrmRoute?.legs ?? [];
+  const roadSegments: NonNullable<Route['roadSegments']> = [];
+  for (const leg of legs) {
+    for (const step of leg.steps) {
+      if (step.distance <= 0) continue;
+      const name = step.name.trim() || 'Jalan tanpa nama';
+      const previous = roadSegments[roadSegments.length - 1];
+      if (previous?.name === name) {
+        previous.distanceM += step.distance;
+      } else {
+        roadSegments.push({ name, distanceM: step.distance });
+      }
     }
-    const eleJson = (await eleRes.json()) as { elevation?: number[] };
-    if (!eleJson.elevation) {
-      throw new Error('Data elevasi tidak tersedia untuk wilayah tersebut.');
-    }
-    elevations.push(...eleJson.elevation);
   }
 
-  // 3-pass Gaussian smoothing to remove 90m DEM quantization spikes
-  let ele = [...elevations];
-  for (let pass = 0; pass < 3; pass++) {
-    const next = [...ele];
-    for (let i = 1; i < ele.length - 1; i++) {
-      const e2m = ele[Math.max(0, i - 2)];
-      const e1m = ele[i - 1];
-      const e0 = ele[i];
-      const e1p = ele[i + 1];
-      const e2p = ele[Math.min(ele.length - 1, i + 2)];
-      next[i] = (e2m + 4 * e1m + 6 * e0 + 4 * e1p + e2p) / 16;
-    }
-    ele = next;
-  }
+  // Map every stop (Start -> Tujuan 1 -> Tujuan 2 -> ... -> Finish) onto cumulative distance
+  const totalOsrmDist = legs.reduce((acc, l) => acc + (l.distance ?? 0), 0);
+  const distScale = totalOsrmDist > 0 ? finalTotalDistM / totalOsrmDist : 1;
+  const landmarks: RouteLandmark[] = [];
 
-  const points: RoutePoint[] = sampled.map((p, i) => {
-    let grade = 0;
+  let legCursor = 0;
+  let cumOsrmM = 0;
+  for (let i = 0; i < resolved.length; i++) {
+    const p = resolved[i];
+    const roleTag =
+      i === 0 ? 'Start' : i === resolved.length - 1 ? 'Finish' : `Tujuan ${i}`;
     if (i > 0) {
-      const dD = Math.max(1, p.distanceM - sampled[i - 1].distanceM);
-      const dE = ele[i] - ele[i - 1];
-      grade = Math.max(-12, Math.min(18, (dE / dD) * 100));
+      const prev = resolved[i - 1];
+      const extraViaLegs = viaPadasuka && isSurapatiMokoLeg(prev.label, p.label) ? 2 : 1;
+      for (let k = 0; k < extraViaLegs && legCursor < legs.length; k++) {
+        cumOsrmM += legs[legCursor]?.distance ?? 0;
+        legCursor++;
+      }
     }
-    return {
-      distanceM: p.distanceM,
-      elevationM: Number(ele[i].toFixed(1)),
-      gradePct: Number(grade.toFixed(1)),
+    const distM =
+      i === 0
+        ? 0
+        : i === resolved.length - 1
+          ? finalTotalDistM
+          : Math.min(finalTotalDistM, Math.round(cumOsrmM * distScale));
+    landmarks.push({
+      name: `${p.label} (${roleTag})`,
+      distanceM: distM,
       lat: Number(p.lat.toFixed(6)),
       lon: Number(p.lon.toFixed(6)),
-    };
-  });
-  if (points.length > 1) {
-    points[0].gradePct = points[1].gradePct;
+    });
   }
 
-  const landmarks: RouteLandmark[] = [
-    { name: `${start.label} (Start)`, distanceM: 0, lat: points[0].lat, lon: points[0].lon },
-    {
-      name: `${end.label} (Finish)`,
-      distanceM: points[points.length - 1].distanceM,
-      lat: points[points.length - 1].lat,
-      lon: points[points.length - 1].lon,
-    },
-  ];
+  const shortNames = resolved.map((p) => p.label.split(' / ')[0].split(' (')[0].trim());
+  const defaultTitle = shortNames.join(' → ');
+  const usedPadasuka =
+    viaPadasuka &&
+    resolved.some((p, idx) => idx < resolved.length - 1 && isSurapatiMokoLeg(p.label, resolved[idx + 1].label));
 
   return buildRouteMetrics({
     id: `map-${Date.now()}-${Math.random().toString(36).slice(2, 6)}`,
-    name: customName?.trim() || `${start.label} → ${end.label}`,
-    description: `Rute jalan raya nyata dari ${start.label} ke ${end.label} (tersimpan offline dengan koordinat GPS & profil tanjakan asli).`,
+    name: customName?.trim() || defaultTitle,
+    description: `Rute jalan raya nyata ${shortNames.join(' → ')}${usedPadasuka ? ' (via Padasuka)' : ''} (elevasi dihitung 100% dari DEM SRTM lokal).`,
     isPreset: false,
     loopable: false,
     points,
     landmarks,
+    roadSegments,
     createdAt: Date.now(),
   });
+}
+
+/**
+ * Fetch a real-world 2-point road route + local SRTM DEM elevation profile.
+ */
+export async function fetchRealWorldRoute(
+  originInput: string | OpenMapNode | SavedLocation,
+  destinationInput: string | OpenMapNode | SavedLocation,
+  customName?: string,
+  viaPadasuka = false,
+  signal?: AbortSignal,
+  onLocationGeocoded?: (saved: SavedLocation) => void,
+): Promise<Route> {
+  return fetchRealWorldMultiStopRoute(
+    [originInput, destinationInput],
+    customName,
+    viaPadasuka,
+    signal,
+    onLocationGeocoded,
+  );
 }

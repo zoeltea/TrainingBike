@@ -54,6 +54,18 @@ import {
   getOutgoingJunctionChoices,
   performUTurnOnRoute,
 } from '../routes/openMapGraph';
+import {
+  computeRoutePointsWithLocalDem,
+  loadLocalDemGrid,
+  sampleLocalElevationM,
+} from '../routes/localDem';
+import {
+  buildSavedLocationFromSearch,
+  classifyBandungRegion,
+  findExistingMatchingLocation,
+} from '../routes/locationClassifier';
+import { buildMultiStopOsrmCoords } from '../routes/onlineBuilder';
+import { RSHS_LEMBANG_POINTS } from '../routes/rshsLembangData';
 import { BANDUNG_OPEN_EDGES, BANDUNG_OPEN_NODES } from '../routes/bandungNetworkData';
 import { exportRoutesToTbMap, parseTbMapFile } from '../routes/offlineMapPack';
 import {
@@ -546,6 +558,106 @@ describe('3D World Kinematics, Gradient Colors, Free Ride Open Map & Offline Map
       expect(r!.points.length).toBeGreaterThan(20);
       expect(r!.points[0].lat).toBeDefined();
     }
+  });
+
+  it('computes Bandung Raya elevations and climb profile 100% locally from bundled SRTM DEM (zero Open-Meteo)', async () => {
+    const grid = await loadLocalDemGrid();
+    expect(grid.width).toBe(1445);
+    expect(grid.height).toBe(1334);
+
+    // Known Bandung landmarks from local SRTM grid
+    const alunEle = sampleLocalElevationM(grid, -6.9218, 107.6071)!;
+    const rshsEle = sampleLocalElevationM(grid, -6.89865, 107.59915)!;
+    const lembangEle = sampleLocalElevationM(grid, -6.81245, 107.61775)!;
+    const mokoEle = sampleLocalElevationM(grid, -6.8424, 107.6766)!;
+    const tpEle = sampleLocalElevationM(grid, -6.7615, 107.6185)!;
+
+    expect(alunEle).toBeGreaterThan(690);
+    expect(alunEle).toBeLessThan(735);
+    expect(rshsEle).toBeGreaterThan(730);
+    expect(rshsEle).toBeLessThan(775);
+    expect(lembangEle).toBeGreaterThan(1220);
+    expect(lembangEle).toBeLessThan(1285);
+    expect(mokoEle).toBeGreaterThan(1350);
+    expect(tpEle).toBeGreaterThan(1780);
+    expect(sampleLocalElevationM(grid, 0, 0)).toBeNull();
+
+    // Full route elevation profile computed locally along RSHS -> Lembang GPS track
+    const sampled = RSHS_LEMBANG_POINTS.map((p) => ({
+      lat: p.lat!,
+      lon: p.lon!,
+      distanceM: p.distanceM,
+    }));
+    const localPts = await computeRoutePointsWithLocalDem(sampled);
+    expect(localPts.length).toBe(sampled.length);
+
+    let gain = 0;
+    let maxG = 0;
+    for (let i = 1; i < localPts.length; i++) {
+      const dE = localPts[i].elevationM - localPts[i - 1].elevationM;
+      if (dE > 0) gain += dE;
+      if (localPts[i].gradePct > maxG) maxG = localPts[i].gradePct;
+    }
+    expect(gain).toBeGreaterThan(460);
+    expect(gain).toBeLessThan(620);
+    expect(maxG).toBeGreaterThan(6);
+    expect(maxG).toBeLessThan(16);
+
+    await expect(
+      computeRoutePointsWithLocalDem([{ lat: -6.175, lon: 106.827, distanceM: 0 }]),
+    ).rejects.toThrow(/luar cakupan/i);
+  });
+
+  it('auto-classifies searched Bandung locations (e.g., Surapati Core & Bukit Moko -> timur) and deduplicates saved locations', () => {
+    const surapati = buildSavedLocationFromSearch({
+      query: 'surapati core',
+      label: 'Surapati Core',
+      displayName: 'Surapati Core, Jl. PHH Mustofa, Cibeunying Kidul, Bandung, Jawa Barat',
+      lat: -6.9009,
+      lon: 107.6495,
+    });
+    expect(surapati.name).toBe('Surapati Core');
+    expect(surapati.region).toBe('timur');
+
+    const moko = buildSavedLocationFromSearch({
+      query: 'bukit moko',
+      label: 'Bukit Moko',
+      displayName: 'Bukit Moko, Cimenyan, Kabupaten Bandung, Jawa Barat',
+      lat: -6.8424,
+      lon: 107.6766,
+    });
+    expect(moko.name).toBe('Bukit Moko');
+    expect(moko.region).toBe('timur');
+
+    // Also works purely from coordinates without district name!
+    expect(classifyBandungRegion(-6.9009, 107.6495)).toBe('timur');
+    expect(classifyBandungRegion(-6.8424, 107.6766)).toBe('timur');
+    expect(classifyBandungRegion(-6.9024, 107.6187)).toBe('pusat');
+    expect(classifyBandungRegion(-6.81245, 107.61775)).toBe('utara');
+    expect(classifyBandungRegion(-7.1662, 107.4021)).toBe('selatan');
+    expect(classifyBandungRegion(-6.8634, 107.4754)).toBe('barat');
+
+    // Deduplication matches existing saved location by name or proximity (< 120m)
+    const dup = findExistingMatchingLocation('Surapati Core', -6.9008, 107.6496, [surapati, moko]);
+    expect(dup?.id).toBe(surapati.id);
+    const brandNew = findExistingMatchingLocation('Waroeng Daweung', -6.848, 107.672, [surapati, moko]);
+    expect(brandNew).toBeNull();
+
+    // Multi-stop OSRM coordinate chaining (A -> B -> C -> D) + Padasuka via insertion on Surapati Core -> Bukit Moko leg
+    const chain4 = buildMultiStopOsrmCoords(
+      [
+        { lat: -6.89865, lon: 107.59915, label: 'RS Hasan Sadikin' },
+        { lat: -6.9009, lon: 107.6495, label: 'Surapati Core' },
+        { lat: -6.8424, lon: 107.6766, label: 'Bukit Moko' },
+        { lat: -6.81245, lon: 107.61775, label: 'Alun-Alun Lembang' },
+      ],
+      true,
+    );
+    const segs = chain4.split(';');
+    expect(segs.length).toBe(5); // 4 stops + 1 Padasuka via inserted between Surapati Core & Bukit Moko
+    expect(segs[0]).toBe('107.59915,-6.89865');
+    expect(segs[2]).toBe('107.654332,-6.898844');
+    expect(segs[4]).toBe('107.61775,-6.81245');
   });
 
   it('simulates AI bot peloton & pacers with grade physics, oncoming traffic, lateral passing, and nearby leaderboard', () => {

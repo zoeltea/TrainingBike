@@ -255,6 +255,18 @@ export interface RouteLandmark {
   lon?: number;
 }
 
+export interface SavedLocation {
+  id: string;
+  name: string;
+  region: 'utara' | 'pusat' | 'timur' | 'selatan' | 'barat';
+  lat: number;
+  lon: number;
+  sourceQuery?: string;
+  displayName?: string;
+  isCustom: true;
+  createdAt: number;
+}
+
 export interface Route {
   id: string;
   name: string;
@@ -267,6 +279,7 @@ export interface Route {
   loopable: boolean;
   points: RoutePoint[];
   landmarks?: RouteLandmark[];
+  roadSegments?: Array<{ name: string; distanceM: number }>;
   createdAt: number;
 }
 

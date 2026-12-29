@@ -4,6 +4,7 @@ import type {
   OfflineMapTile,
   RiderProfile,
   Route,
+  SavedLocation,
   TrainingPlan,
   Workout,
 } from '../types/cycling';
@@ -41,6 +42,7 @@ class TrainingBikeDatabase extends Dexie {
   activities!: EntityTable<ActivityRecord, 'id'>;
   mapTiles!: EntityTable<OfflineMapTile, 'key'>;
   trainingPlans!: EntityTable<TrainingPlan, 'id'>;
+  savedLocations!: EntityTable<SavedLocation, 'id'>;
 
   constructor() {
     super('TrainingBikeOfflineDB');
@@ -65,6 +67,15 @@ class TrainingBikeDatabase extends Dexie {
       mapTiles: 'key, layer, z, savedAt',
       trainingPlans: 'id, isActive, updatedAt',
     });
+    this.version(4).stores({
+      profiles: 'id, updatedAt',
+      workouts: 'id, category, isPreset, updatedAt',
+      routes: 'id, isPreset, createdAt',
+      activities: 'id, startedAt, mode',
+      mapTiles: 'key, layer, z, savedAt',
+      trainingPlans: 'id, isActive, updatedAt',
+      savedLocations: 'id, region, createdAt',
+    });
   }
 }
 
@@ -80,6 +91,7 @@ export async function initializeOfflineDatabase(): Promise<{
   routes: Route[];
   activities: ActivityRecord[];
   trainingPlans: TrainingPlan[];
+  savedLocations: SavedLocation[];
 }> {
   let profile = await db.profiles.get(DEFAULT_RIDER_PROFILE.id);
   if (!profile) {
@@ -99,12 +111,13 @@ export async function initializeOfflineDatabase(): Promise<{
     }
   }
 
-  const [workouts, routes, activities, trainingPlans] = await Promise.all([
+  const [workouts, routes, activities, trainingPlans, savedLocations] = await Promise.all([
     db.workouts.orderBy('updatedAt').reverse().toArray(),
     db.routes.orderBy('createdAt').toArray(),
     db.activities.orderBy('startedAt').reverse().toArray(),
     db.trainingPlans.orderBy('updatedAt').reverse().toArray(),
+    db.savedLocations.orderBy('createdAt').reverse().toArray(),
   ]);
 
-  return { profile, workouts, routes, activities, trainingPlans };
+  return { profile, workouts, routes, activities, trainingPlans, savedLocations };
 }

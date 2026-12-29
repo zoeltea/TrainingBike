@@ -1,5 +1,9 @@
-import { useEffect, useRef, useState } from 'react';
+import { BandungLocationOptions } from '../components/BandungLocationOptions';
+import { BANDUNG_OPEN_NODES, type OpenMapNode } from '../core/routes/bandungNetworkData';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
+  ArrowDown,
+  ArrowUp,
   Compass,
   Download,
   Globe,
@@ -11,10 +15,11 @@ import {
   Plus,
   Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { useAppStore } from '../store/useAppStore';
 import { parseGpxToRoute } from '../core/physics';
-import { fetchRealWorldRoute } from '../core/routes/onlineBuilder';
+import { fetchRealWorldMultiStopRoute } from '../core/routes/onlineBuilder';
 import {
   cacheRouteMapTiles,
   exportRoutesToTbMap,
@@ -23,7 +28,7 @@ import {
 } from '../core/routes/offlineMapPack';
 import { ElevationChart } from '../components/ElevationChart';
 import { RouteMapView } from '../components/RouteMapView';
-import type { Route } from '../types/cycling';
+import type { Route, SavedLocation } from '../types/cycling';
 
 function downloadText(filename: string, content: string) {
   const blob = new Blob([content], { type: 'application/json;charset=utf-8' });
@@ -35,24 +40,141 @@ function downloadText(filename: string, content: string) {
   URL.revokeObjectURL(url);
 }
 
+function LocationField({
+  label,
+  value,
+  onChange,
+  allNodesById,
+  savedLocations,
+  hideLabel = false,
+}: {
+  label: string;
+  value: string;
+  onChange: (location: string) => void;
+  allNodesById: Map<string, OpenMapNode | SavedLocation>;
+  savedLocations: SavedLocation[];
+  hideLabel?: boolean;
+}) {
+  const [manual, setManual] = useState(!allNodesById.has(value));
+
+  return (
+    <div>
+      <label className="block">
+        {!hideLabel && <span className="block text-[#8c919a] mb-1">{label}</span>}
+        <select
+          aria-label={label}
+          value={manual ? '' : value}
+          onChange={(event) => {
+            const location = event.target.value;
+            setManual(!location);
+            onChange(location);
+          }}
+          className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
+        >
+          <BandungLocationOptions savedLocations={savedLocations} />
+          <option value="">Masukkan lokasi lain (otomatis disimpan lokal)...</option>
+        </select>
+      </label>
+      {manual && (
+        <input
+          aria-label={label + ' manual'}
+          placeholder="Ketik lokasi (mis. Surapati Core, Bukit Moko) atau koordinat..."
+          value={value}
+          onChange={(event) => onChange(event.target.value)}
+          className="w-full mt-1.5 px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
+        />
+      )}
+    </div>
+  );
+}
+
 export function RoutesPage() {
   const routes = useAppStore((s) => s.routes);
+  const savedLocations = useAppStore((s) => s.savedLocations);
   const isOnline = useAppStore((s) => s.isOnline);
   const saveRoute = useAppStore((s) => s.saveRoute);
   const deleteRoute = useAppStore((s) => s.deleteRoute);
+  const saveCustomLocation = useAppStore((s) => s.saveCustomLocation);
   const selectRouteAndRide = useAppStore((s) => s.selectRouteAndRide);
   const startFreeRideFromNode = useAppStore((s) => s.startFreeRideFromNode);
   const setActiveTab = useAppStore((s) => s.setActiveTab);
   const showToast = useAppStore((s) => s.showToast);
 
+  const allNodesById = useMemo(() => {
+    const map = new Map<string, OpenMapNode | SavedLocation>();
+    for (const n of BANDUNG_OPEN_NODES) map.set(n.id, n);
+    for (const loc of savedLocations) map.set(loc.id, loc);
+    return map;
+  }, [savedLocations]);
+
+  const resolveInputRef = useRef<(val: string) => OpenMapNode | SavedLocation | string>((v) => v);
+  resolveInputRef.current = (val: string) => {
+    const byId = allNodesById.get(val);
+    if (byId) return byId;
+    const norm = val.trim().toLowerCase();
+    if (!norm) return val;
+    const bySavedName = savedLocations.find(
+      (l) => l.name.toLowerCase() === norm || l.sourceQuery?.toLowerCase() === norm,
+    );
+    return bySavedName ?? val;
+  };
+
   const gpxInputRef = useRef<HTMLInputElement | null>(null);
   const tbMapInputRef = useRef<HTMLInputElement | null>(null);
 
   const [showBuilder, setShowBuilder] = useState(false);
-  const [origin, setOrigin] = useState('Rumah Sakit Hasan Sadikin Bandung');
-  const [destination, setDestination] = useState('Alun-Alun Lembang Bandung');
+  // Multi-stop waypoints: stops[0] = Titik Awal (A), stops[1..N-1] = Tujuan 1..N-1 (B, C, D...)
+  const [stops, setStops] = useState<Array<{ key: string; value: string }>>([
+    { key: 'stop-a', value: 'rshs' },
+    { key: 'stop-b', value: 'lembang' },
+  ]);
+  const [viaPadasuka, setViaPadasuka] = useState(true);
+  const resolvedStopNames = stops.map((s) =>
+    (allNodesById.get(s.value)?.name ?? s.value).trim().toLowerCase(),
+  );
+  const isMokoRoute = resolvedStopNames.some((name, idx) => {
+    if (idx >= resolvedStopNames.length - 1) return false;
+    const pair = [name, resolvedStopNames[idx + 1]];
+    return pair.some((n) => n.includes('surapati core')) && pair.some((n) => n.includes('bukit moko'));
+  });
   const [customName, setCustomName] = useState('');
   const [loadingRoute, setLoadingRoute] = useState(false);
+
+  const updateStopValue = (index: number, value: string) => {
+    setStops((prev) => prev.map((s, i) => (i === index ? { ...s, value } : s)));
+  };
+
+  const addDestinationStop = () => {
+    if (stops.length >= 10) {
+      showToast('Maksimal 10 titik per rute (Awal + 9 tujuan).', 'info');
+      return;
+    }
+    const lastVal = stops[stops.length - 1]?.value;
+    // Suggest a sensible next Bandung hub different from the previous stop
+    const fallbackNext =
+      BANDUNG_OPEN_NODES.find((n) => n.id !== lastVal && !stops.some((s) => s.value === n.id))?.id ??
+      'tangkuban_perahu';
+    setStops((prev) => [
+      ...prev,
+      { key: `stop-${Date.now()}-${Math.random().toString(36).slice(2, 5)}`, value: fallbackNext },
+    ]);
+  };
+
+  const removeDestinationStop = (index: number) => {
+    if (stops.length <= 2) return;
+    setStops((prev) => prev.filter((_, i) => i !== index));
+  };
+
+  const moveStop = (index: number, delta: -1 | 1) => {
+    const nextIdx = index + delta;
+    if (nextIdx < 0 || nextIdx >= stops.length) return;
+    setStops((prev) => {
+      const copy = [...prev];
+      const [item] = copy.splice(index, 1);
+      copy.splice(nextIdx, 0, item);
+      return copy;
+    });
+  };
 
   const [cachingRouteId, setCachingRouteId] = useState<string | null>(null);
   const [cacheProgress, setCacheProgress] = useState('');
@@ -111,21 +233,78 @@ export function RoutesPage() {
     }
   };
 
-  const handleGenerateMapRoute = async (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!origin.trim() || !destination.trim()) {
-      showToast('Isi lokasi awal dan tujuan terlebih dahulu.', 'error');
+  const [retry, setRetry] = useState(0);
+  const [preview, setPreview] = useState<{ key: string; route?: Route; error?: string }>();
+  const via = isMokoRoute && viaPadasuka;
+  const stopValues = stops.map((s) => s.value);
+  const stopValuesKey = JSON.stringify(stopValues);
+  const previewKey = JSON.stringify([stopValues, via, retry]);
+
+  const hasEmptyStop = stopValues.some((v) => !v.trim());
+  const hasAdjacentDuplicate = resolvedStopNames.some(
+    (name, idx) => idx > 0 && name !== '' && name === resolvedStopNames[idx - 1],
+  );
+  const validationError = hasEmptyStop
+    ? 'Lengkapi semua titik awal dan tujuan.'
+    : hasAdjacentDuplicate
+      ? 'Dua titik yang berurutan harus berbeda (rute memutar A → B → A diperbolehkan).'
+      : '';
+  const current = preview?.key === previewKey ? preview : undefined;
+  const previewRoute = current?.route;
+
+  useEffect(() => {
+    if (!showBuilder || validationError) {
+      setPreview(undefined);
       return;
     }
+
+    const parsedStops = JSON.parse(stopValuesKey) as string[];
+    const controller = new AbortController();
+    const timer = window.setTimeout(async () => {
+      try {
+        const newlyGeocoded: SavedLocation[] = [];
+        const route = await fetchRealWorldMultiStopRoute(
+          parsedStops.map((val) => resolveInputRef.current(val)),
+          undefined,
+          via,
+          controller.signal,
+          (saved) => newlyGeocoded.push(saved),
+        );
+        if (!controller.signal.aborted) {
+          setPreview({ key: previewKey, route });
+          // Auto-save any newly searched custom locations permanently into local IndexedDB under their Bandung region!
+          for (const loc of newlyGeocoded) {
+            void saveCustomLocation(loc);
+          }
+        }
+      } catch (err) {
+        if (!controller.signal.aborted) {
+          setPreview({
+            key: previewKey,
+            error: err instanceof Error ? err.message : 'Gagal memuat jalur.',
+          });
+        }
+      }
+    }, 650);
+
+    return () => {
+      window.clearTimeout(timer);
+      controller.abort();
+    };
+  }, [showBuilder, validationError, stopValuesKey, via, previewKey, saveCustomLocation]);
+
+  const handleGenerateMapRoute = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!previewRoute || loadingRoute) return;
     setLoadingRoute(true);
     try {
-      const route = await fetchRealWorldRoute(origin, destination, customName);
+      const route = { ...previewRoute, name: customName.trim() || previewRoute.name };
       await saveRoute(route);
       setShowBuilder(false);
       setCustomName('');
       selectRouteAndRide(route.id);
     } catch (err) {
-      showToast(err instanceof Error ? err.message : 'Gagal mengambil rute dari peta.', 'error');
+      showToast(err instanceof Error ? err.message : 'Gagal menyimpan rute.', 'error');
     } finally {
       setLoadingRoute(false);
     }
@@ -231,40 +410,171 @@ export function RoutesPage() {
           <div>
             <h2 className="font-semibold text-[#f4f4f2] text-sm">Generator Rute Jalan Raya Nyata</h2>
             <p className="text-xs text-[#8c919a] mt-0.5">
-              Masukkan nama tempat, koordinat (-6.8986, 107.5991), atau link Google Maps. Rute otomatis tersimpan offline.
+              Pilih titik Open Map Bandung Raya atau masukkan lokasi lain. Periksa jalur sebelum menyimpan rute offline.
             </p>
           </div>
 
-          <div className="grid grid-cols-1 md:grid-cols-3 gap-3 text-xs">
-            <div>
-              <label className="block text-[#8c919a] mb-1">Titik Awal</label>
-              <input
-                type="text"
-                value={origin}
-                onChange={(e) => setOrigin(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
-              />
+          <div className="space-y-3 text-xs">
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <div className="font-mono text-[11px] text-[#8c919a]">
+                URUTAN TITIK ({stops.map((_, i) => String.fromCharCode(65 + i)).join(' → ')})
+              </div>
+              <button
+                type="button"
+                onClick={addDestinationStop}
+                disabled={stops.length >= 10}
+                className="px-3 py-1.5 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] disabled:opacity-40 border border-[#f05423]/40 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+              >
+                <Plus className="w-3.5 h-3.5 text-[#f05423]" /> Tambah Tujuan {stops.length}
+              </button>
             </div>
-            <div>
-              <label className="block text-[#8c919a] mb-1">Titik Tujuan</label>
-              <input
-                type="text"
-                value={destination}
-                onChange={(e) => setDestination(e.target.value)}
-                className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
-              />
+
+            <div className="grid grid-cols-1 md:grid-cols-2 gap-3">
+              {stops.map((stop, idx) => {
+                const letter = String.fromCharCode(65 + idx);
+                const isFirst = idx === 0;
+                const isLast = idx === stops.length - 1;
+                const stopLabel = isFirst
+                  ? `Titik Awal (${letter})`
+                  : isLast && stops.length > 2
+                    ? `Tujuan ${idx} / Akhir (${letter})`
+                    : `Tujuan ${idx} (${letter})`;
+
+                return (
+                  <div
+                    key={stop.key}
+                    className="p-3 rounded-lg bg-[#0c0d0f] border border-white/[0.08] space-y-2"
+                  >
+                    <div className="flex items-center justify-between gap-2">
+                      <span className="inline-flex items-center gap-1.5 font-mono text-[11px]">
+                        <span
+                          className={`w-5 h-5 rounded-full inline-flex items-center justify-center font-bold text-[10px] ${
+                            isFirst
+                              ? 'bg-emerald-500/20 text-emerald-300 border border-emerald-500/40'
+                              : isLast
+                                ? 'bg-[#f05423]/20 text-[#f05423] border border-[#f05423]/40'
+                                : 'bg-sky-500/20 text-sky-300 border border-sky-500/40'
+                          }`}
+                        >
+                          {letter}
+                        </span>
+                        <span className="text-[#c7cbd1] font-medium">{stopLabel}</span>
+                      </span>
+
+                      <div className="flex items-center gap-1">
+                        <button
+                          type="button"
+                          onClick={() => moveStop(idx, -1)}
+                          disabled={idx === 0}
+                          className="p-1 rounded bg-[#1a1d22] hover:bg-[#23272f] text-[#c7cbd1] disabled:opacity-30 cursor-pointer"
+                          title="Geser lebih awal"
+                        >
+                          <ArrowUp className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => moveStop(idx, 1)}
+                          disabled={idx === stops.length - 1}
+                          className="p-1 rounded bg-[#1a1d22] hover:bg-[#23272f] text-[#c7cbd1] disabled:opacity-30 cursor-pointer"
+                          title="Geser lebih akhir"
+                        >
+                          <ArrowDown className="w-3 h-3" />
+                        </button>
+                        {stops.length > 2 && (
+                          <button
+                            type="button"
+                            onClick={() => removeDestinationStop(idx)}
+                            className="p-1 rounded bg-[#1a1d22] hover:bg-rose-500/15 text-rose-400 cursor-pointer"
+                            title={`Hapus ${stopLabel}`}
+                          >
+                            <X className="w-3 h-3" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+
+                    <LocationField
+                      label={stopLabel}
+                      value={stop.value}
+                      onChange={(val) => updateStopValue(idx, val)}
+                      allNodesById={allNodesById}
+                      savedLocations={savedLocations}
+                      hideLabel
+                    />
+                  </div>
+                );
+              })}
             </div>
+
             <div>
               <label className="block text-[#8c919a] mb-1">Nama Rute (Opsional)</label>
               <input
                 type="text"
                 value={customName}
                 onChange={(e) => setCustomName(e.target.value)}
-                placeholder="Otomatis dari nama tempat"
+                placeholder={
+                  previewRoute
+                    ? `Otomatis: ${previewRoute.name}`
+                    : 'Otomatis dari urutan titik (A → B → C → ...)'
+                }
                 className="w-full px-3 py-2 rounded-lg bg-[#1a1d22] border border-white/10 text-[#f4f4f2] focus:outline-none focus:border-[#f05423]"
               />
             </div>
           </div>
+
+          {isMokoRoute && (
+            <label className="flex items-center gap-2 text-sm">
+              <input
+                type="checkbox"
+                checked={viaPadasuka}
+                onChange={(event) => setViaPadasuka(event.target.checked)}
+              />
+              Lewat Jalan Padasuka (Cimenyan)
+            </label>
+          )}
+
+          <section aria-label="Pratinjau jalur" className="space-y-2 text-xs">
+            {previewRoute ? (
+              <>
+                <h3 className="font-semibold text-[#f4f4f2]">Pratinjau jalur</h3>
+                <RouteMapView key={previewRoute.id} route={previewRoute} height={300} fitWidth compact isOnline={isOnline} />
+                <dl className="grid grid-cols-3 gap-2 py-2 text-[#a9adb5] tabular-nums">
+                  <div>
+                    <dt>Total jarak</dt>
+                    <dd className="mt-1 text-base font-semibold text-[#f4f4f2]">
+                      {(previewRoute.totalDistanceM / 1000).toLocaleString('id-ID', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} km
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Total elevasi naik</dt>
+                    <dd className="mt-1 text-base font-semibold text-[#f4f4f2]">
+                      +{previewRoute.elevationGainM.toLocaleString('id-ID')} m
+                    </dd>
+                  </div>
+                  <div>
+                    <dt>Gradien maks.</dt>
+                    <dd className="mt-1 text-base font-semibold text-[#fb8357]">
+                      {previewRoute.maxGradePct.toLocaleString('id-ID')}%
+                    </dd>
+                  </div>
+                </dl>
+                <ElevationChart route={previewRoute} height={130} compact />
+              </>
+            ) : (
+              <div role="status" className="flex items-center gap-2 rounded-lg bg-[#1a1d22] p-4 text-[#c7cbd1]">
+                {validationError || (current?.error ? (
+                  <>
+                    <span>{current.error}</span>
+                    <button type="button" onClick={() => setRetry((count) => count + 1)} className="shrink-0 text-[#f05423]">
+                      Coba lagi
+                    </button>
+                  </>
+                ) : (
+                  <><Loader2 className="w-4 h-4 animate-spin" /> Memuat jalur dan elevasi...</>
+                ))}
+              </div>
+            )}
+          </section>
 
           <div className="flex items-center justify-end gap-2">
             <button
@@ -276,12 +586,12 @@ export function RoutesPage() {
             </button>
             <button
               type="submit"
-              disabled={loadingRoute}
+              disabled={loadingRoute || !previewRoute}
               className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] disabled:opacity-60 text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
               {loadingRoute ? (
                 <>
-                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Mengambil Rute &amp; Elevasi...
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" /> Menyimpan rute...
                 </>
               ) : (
                 <>
@@ -326,6 +636,32 @@ export function RoutesPage() {
                 </div>
 
                 {hasGps && <RouteMapView route={route} height={155} compact isOnline={isOnline} />}
+                <details className="text-sm text-[#f4f4f2]">
+                  <summary className="cursor-pointer text-[#f05423]">Detail jalur</summary>
+                  <div className="mt-2 max-h-60 overflow-y-auto space-y-2 pr-2">
+                    {route.roadSegments?.length ? (
+                      <>
+                        <p>{route.landmarks?.[0]?.name}</p>
+                        <ol className="list-decimal pl-6 space-y-1 text-[#c7cbd1]">
+                          {route.roadSegments.map((segment, index) => (
+                            <li key={index}>
+                              {segment.name} · {Math.round(segment.distanceM).toLocaleString('id-ID')} m
+                            </li>
+                          ))}
+                        </ol>
+                        <p>{route.landmarks?.[route.landmarks.length - 1]?.name}</p>
+                      </>
+                    ) : (
+                      <>
+                        <p>{route.description}</p>
+                        {route.landmarks?.map((point, index) => (
+                          <p key={index}>{(point.distanceM / 1000).toFixed(2)} km · {point.name}</p>
+                        ))}
+                        <p className="text-[#8c919a]">Nama jalan per ruas belum tersedia untuk rute ini.</p>
+                      </>
+                    )}
+                  </div>
+                </details>
                 <ElevationChart route={route} height={104} compact />
 
                 <p className="text-xs text-[#8c919a]">{route.description}</p>

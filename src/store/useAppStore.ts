@@ -10,6 +10,7 @@ import type {
   RideMode,
   RiderProfile,
   Route,
+  SavedLocation,
   SensorAssignments,
   SensorCapability,
   SensorRole,
@@ -57,6 +58,11 @@ import {
   generateTrainingPlan,
   type GeneratePlanInput,
 } from '../core/plans/planEngine';
+import {
+  BANDUNG_REGION_LABELS,
+  findExistingMatchingLocation,
+} from '../core/routes/locationClassifier';
+import type { BandungRegion } from '../core/routes/bandungNetworkData';
 
 export type AppTab = 'ride' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
 
@@ -90,6 +96,7 @@ interface AppState {
   profile: RiderProfile;
   workouts: Workout[];
   routes: Route[];
+  savedLocations: SavedLocation[];
   activities: ActivityRecord[];
   trainingPlans: TrainingPlan[];
   activePlanSession: { planId: string; sessionId: string } | null;
@@ -158,6 +165,11 @@ interface AppState {
   deleteRoute: (id: string) => Promise<void>;
   selectRouteAndRide: (id: string) => void;
 
+  // Custom Saved Locations (auto-saved when searching places outside default 60 Bandung hubs)
+  saveCustomLocation: (loc: SavedLocation, silent?: boolean) => Promise<SavedLocation>;
+  updateCustomLocationRegion: (id: string, region: BandungRegion) => Promise<void>;
+  deleteCustomLocation: (id: string) => Promise<void>;
+
   // Activity actions
   deleteActivity: (id: string) => Promise<void>;
   attachRouteGpsToActivity: (activityId: string, routeId: string) => Promise<ActivityRecord | null>;
@@ -214,6 +226,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   profile: DEFAULT_RIDER_PROFILE,
   workouts: [],
   routes: [],
+  savedLocations: [],
   activities: [],
   trainingPlans: [],
   activePlanSession: null,
@@ -259,7 +272,7 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   init: async () => {
     if (get().dbReady) return;
-    const { profile, workouts, routes, activities, trainingPlans } = await initializeOfflineDatabase();
+    const { profile, workouts, routes, activities, trainingPlans, savedLocations } = await initializeOfflineDatabase();
 
     const initialFreeRide = createOfflineFreeRideRoute('rshs', 'lembang');
 
@@ -268,6 +281,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       profile,
       workouts,
       routes,
+      savedLocations,
       activities,
       trainingPlans,
       cockpitView: profile.cockpitView ?? '3d',
@@ -719,6 +733,40 @@ export const useAppStore = create<AppState>((set, get) => ({
       rideMode: 'sim',
       activeTab: 'ride',
     });
+  },
+
+  saveCustomLocation: async (loc, silent = false) => {
+    const existing = findExistingMatchingLocation(loc.name, loc.lat, loc.lon, get().savedLocations);
+    if (existing) {
+      return 'isCustom' in existing ? existing : loc;
+    }
+    await db.savedLocations.put(loc);
+    const savedLocations = await db.savedLocations.orderBy('createdAt').reverse().toArray();
+    set({ savedLocations });
+    if (!silent) {
+      get().showToast(
+        `"${loc.name}" otomatis disimpan ke ${BANDUNG_REGION_LABELS[loc.region]}!`,
+        'success',
+      );
+    }
+    return loc;
+  },
+
+  updateCustomLocationRegion: async (id, region) => {
+    const existing = await db.savedLocations.get(id);
+    if (!existing) return;
+    const updated: SavedLocation = { ...existing, region };
+    await db.savedLocations.put(updated);
+    const savedLocations = await db.savedLocations.orderBy('createdAt').reverse().toArray();
+    set({ savedLocations });
+    get().showToast(`"${updated.name}" dipindahkan ke ${BANDUNG_REGION_LABELS[region]}.`, 'info');
+  },
+
+  deleteCustomLocation: async (id) => {
+    await db.savedLocations.delete(id);
+    const savedLocations = await db.savedLocations.orderBy('createdAt').reverse().toArray();
+    set({ savedLocations });
+    get().showToast('Lokasi tersimpan dihapus.', 'info');
   },
 
   deleteActivity: async (id) => {

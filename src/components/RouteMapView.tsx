@@ -1,4 +1,4 @@
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   ExternalLink,
   Layers,
@@ -24,6 +24,7 @@ interface RouteMapViewProps {
   currentDistanceM?: number;
   height?: number;
   compact?: boolean;
+  fitWidth?: boolean;
   variant?: 'full' | 'pip';
   isOnline?: boolean;
   onExpandClick?: () => void;
@@ -45,6 +46,7 @@ export function RouteMapView({
   currentDistanceM,
   height = 310,
   compact = false,
+  fitWidth = false,
   variant = 'full',
   isOnline = true,
   onExpandClick,
@@ -93,7 +95,20 @@ export function RouteMapView({
     };
   }, [gpsPoints, hasGps]);
 
-  const viewW = isPip ? 320 : compact ? 520 : 840;
+  const mapRef = useRef<HTMLDivElement>(null);
+  const [mapWidth, setMapWidth] = useState(0);
+
+  useEffect(() => {
+    const container = mapRef.current;
+    if (!fitWidth || !container) return;
+    const observer = new ResizeObserver(([entry]) => {
+      setMapWidth(entry.contentRect.width);
+    });
+    observer.observe(container);
+    return () => observer.disconnect();
+  }, [fitWidth, hasGps]);
+
+  const viewW = fitWidth && mapWidth ? mapWidth : isPip ? 320 : compact ? 520 : 840;
   const viewH = height;
 
   let activeZoom = zoom;
@@ -202,7 +217,8 @@ export function RouteMapView({
 
   return (
     <div
-      style={{ height }}
+      ref={mapRef}
+      style={{ height: fitWidth ? height + 2 : height }}
       className="relative w-full rounded-lg overflow-hidden bg-[#101215] border border-white/10 select-none shadow-lg"
     >
       {/* Clean Offline Topographic Grid */}
@@ -293,14 +309,15 @@ export function RouteMapView({
             if (pt.x < -30 || pt.x > viewW + 30 || pt.y < -30 || pt.y > viewH + 30) return null;
             const isStart = idx === 0;
             const isEnd = idx === (route.landmarks?.length ?? 0) - 1;
-            const showLabel = !compact || isStart || isEnd;
+            const isStopWaypoint = lm.name.startsWith('Tujuan ');
+            const showLabel = !compact || isStart || isEnd || isStopWaypoint;
             return (
               <g key={`${lm.name}-${idx}`}>
                 <circle
                   cx={pt.x}
                   cy={pt.y}
-                  r={isStart || isEnd ? 6 : 4}
-                  fill={isStart ? '#10b981' : isEnd ? '#f05423' : '#131518'}
+                  r={isStart || isEnd ? 6 : isStopWaypoint ? 5 : 4}
+                  fill={isStart ? '#10b981' : isEnd ? '#f05423' : isStopWaypoint ? '#38bdf8' : '#131518'}
                   stroke="#f4f4f2"
                   strokeWidth={1.8}
                 />

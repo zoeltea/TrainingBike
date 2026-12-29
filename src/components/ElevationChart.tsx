@@ -48,9 +48,9 @@ export function ElevationChart({
   const toX = (distM: number) => (distM / route.totalDistanceM) * vw;
   const toY = (eleM: number) => padTop + plotH - ((eleM - minEle) / spanEle) * plotH;
 
-  const maxCols = compact ? 90 : 180;
+  const maxCols = 180;
   const step = Math.max(1, Math.floor(route.points.length / maxCols));
-  const sampled = route.points.filter((_, idx) => idx % step === 0 || idx === route.points.length - 1);
+  const sampled = compact ? route.points : route.points.filter((_, idx) => idx % step === 0 || idx === route.points.length - 1);
 
   const riderState =
     currentDistanceM !== undefined ? getRouteStateAtDistance(route, currentDistanceM) : null;
@@ -101,14 +101,15 @@ export function ElevationChart({
           const y1 = toY(p0.elevationM);
           const y2 = toY(p1.elevationM);
           const yBase = padTop + plotH;
-          const color = gradeColor((p0.gradePct + p1.gradePct) / 2);
+          const color = gradeColor(compact ? p1.gradePct : (p0.gradePct + p1.gradePct) / 2);
 
           return (
             <polygon
               key={idx}
               points={`${x1},${yBase} ${x1},${y1} ${x2},${y2} ${x2},${yBase}`}
               fill={color}
-              fillOpacity={0.28}
+              fillOpacity={compact ? 0.32 : 0.28}
+              shapeRendering={compact ? 'crispEdges' : 'auto'}
             />
           );
         })}

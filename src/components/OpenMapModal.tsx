@@ -1,3 +1,4 @@
+import { BandungLocationOptions, groupedNodes } from './BandungLocationOptions';
 import { useMemo, useState } from 'react';
 import {
   Compass,
@@ -113,20 +114,6 @@ export function OpenMapModal({
     () => Math.round(BANDUNG_OPEN_EDGES.reduce((sum, e) => sum + e.distanceM, 0) / 1000),
     [],
   );
-
-  const groupedNodes = useMemo(() => {
-    const groups: Record<BandungRegion, typeof BANDUNG_OPEN_NODES> = {
-      utara: [],
-      pusat: [],
-      timur: [],
-      selatan: [],
-      barat: [],
-    };
-    for (const n of BANDUNG_OPEN_NODES) {
-      groups[n.region].push(n);
-    }
-    return groups;
-  }, []);
 
   if (!open) return null;
 
@@ -468,15 +455,7 @@ export function OpenMapModal({
                     onChange={(e) => setSelectedStartId(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg bg-[#0c0d0f] border border-white/10 text-[#f4f4f2]"
                   >
-                    {(['utara', 'pusat', 'timur', 'selatan', 'barat'] as BandungRegion[]).map((reg) => (
-                      <optgroup key={reg} label={`Bandung ${reg.charAt(0).toUpperCase() + reg.slice(1)}`}>
-                        {groupedNodes[reg].map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
+                    <BandungLocationOptions />
                   </select>
                 </div>
                 <div>
@@ -486,15 +465,7 @@ export function OpenMapModal({
                     onChange={(e) => setSelectedDestId(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg bg-[#0c0d0f] border border-white/10 text-[#f4f4f2]"
                   >
-                    {(['utara', 'pusat', 'timur', 'selatan', 'barat'] as BandungRegion[]).map((reg) => (
-                      <optgroup key={reg} label={`Bandung ${reg.charAt(0).toUpperCase() + reg.slice(1)}`}>
-                        {groupedNodes[reg].map((n) => (
-                          <option key={n.id} value={n.id}>
-                            {n.name}
-                          </option>
-                        ))}
-                      </optgroup>
-                    ))}
+                    <BandungLocationOptions />
                   </select>
                 </div>
               </div>
