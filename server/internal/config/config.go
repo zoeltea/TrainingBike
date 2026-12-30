@@ -24,6 +24,7 @@ type Config struct {
 	MaxArgon2Concurrent int
 	AuthRateLimitPerMin int
 	AllowDevMemoryStore bool
+	WorldBotCount       int
 }
 
 func (c Config) GoogleOAuthEnabled() bool {
@@ -80,6 +81,7 @@ func Load() Config {
 		MaxArgon2Concurrent: envInt("MAX_ARGON2_CONCURRENCY", 4),
 		AuthRateLimitPerMin: envInt("AUTH_RATE_LIMIT_PER_MIN", 30),
 		AllowDevMemoryStore: envBool("ALLOW_DEV_MEMORY_STORE", false),
+		WorldBotCount:       envIntRange("WORLD_BOT_COUNT", 1500, 0, 10000),
 	}
 }
 
@@ -93,6 +95,21 @@ func envStr(key, fallback string) string {
 func envInt(key string, fallback int) int {
 	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
 		if n, err := strconv.Atoi(v); err == nil && n > 0 {
+			return n
+		}
+	}
+	return fallback
+}
+
+func envIntRange(key string, fallback, minVal, maxVal int) int {
+	if v := strings.TrimSpace(os.Getenv(key)); v != "" {
+		if n, err := strconv.Atoi(v); err == nil {
+			if n < minVal {
+				return minVal
+			}
+			if n > maxVal {
+				return maxVal
+			}
 			return n
 		}
 	}

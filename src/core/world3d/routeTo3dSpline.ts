@@ -9,12 +9,20 @@ import {
   type RoadFrame3D,
 } from './kinematics';
 import { interpolateGradientHex } from './gradientTheme';
+import { buildBandungOpenWorldNetwork3D, isRouteInBandungRaya } from './bandungOpenWorld3d';
+import { BANDUNG_WORLD_ORIGIN, type WorldOriginSpec } from './worldOrigin';
 
 export interface Road3DVisual {
   group: THREE.Group;
   roadPoints: Road3DPoint[];
   totalDistanceM: number;
   loopable: boolean;
+  /** True when the full 326.6 km Bandung Raya OSM network is mounted around this route */
+  hasOpenWorldNetwork?: boolean;
+  /** True when route uses the Canonical Bandung World Origin + baked SRTM DEM chunks */
+  isCanonicalBandung?: boolean;
+  /** Metric projection origin (lat0, lon0, baseEleM, eleScale) matching this road's 3D world space */
+  worldOrigin?: WorldOriginSpec;
   updateChevrons: (riderDistanceM: number, timeSec: number) => void;
   sampleFrame: (distanceM: number) => RoadFrame3D;
   /** Non-wrapping finite endpoint sampler for building 3D geometry & roadside props without loop-seam foldback */
@@ -28,6 +36,7 @@ export interface Road3DVisual {
 
 interface RoadSpatialCellItem {
   x: number;
+  y: number;
   z: number;
   dist: number;
 }
@@ -36,7 +45,7 @@ interface RoadSpatialCellItem {
  * Pure helper computing smooth curvature-safe and self-overlap-safe lateral terrain extents
  * for both left (-right) and right (+right) hillside ribbons.
  * Prevents inner-turn foldover (giant overhead green ceilings) on tight hairpins, switchbacks,
- * and out-and-back / parallel road segments.
+ * sharp 90° intersection turns, and out-and-back / parallel road segments.
  */
 export function computeRoadBankSideCaps(
   samples: Array<{ dist: number; frame: RoadFrame3D }>,
@@ -46,6 +55,7 @@ export function computeRoadBankSideCaps(
   leftCaps: number[];
   rightCaps: number[];
   isClearOfRoad: (x: number, z: number, minClearanceM: number) => boolean;
+  carveTerrainAroundActiveRoad: (px: number, pz: number, py: number, selfDistM: number) => number;
 } {
   const n = samples.length;
   const leftRaw = new Array<number>(n).fill(maxOffM);
@@ -66,7 +76,7 @@ export function computeRoadBankSideCaps(
       list = [];
       grid.set(key, list);
     }
-    list.push({ x: p.x, z: p.z, dist: samples[i].dist });
+    list.push({ x: p.x, y: p.y, z: p.z, dist: samples[i].dist });
   }
 
   const probeDists = [10, 24, 46, 76, 112];
@@ -78,11 +88,11 @@ export function computeRoadBankSideCaps(
     const tx = f.tangent.x;
     const tz = f.tangent.z;
 
-    // 1. Horizontal signed curvature across both tight 1-step and smoothed 2-step windows:
+    // 1. Horizontal signed curvature across tight 1-step, 2-step, and 4-step windows:
     //    > 0 means turning RIGHT (center of curvature on +right); < 0 means turning LEFT (-right).
     let maxRightKappa = 0;
     let maxLeftKappa = 0;
-    for (const halfWin of [1, 2]) {
+    for (const halfWin of [1, 2, 4]) {
       const iPrev = Math.max(0, i - halfWin);
       const iNext = Math.min(n - 1, i + halfWin);
       if (iNext <= iPrev) continue;
@@ -98,13 +108,14 @@ export function computeRoadBankSideCaps(
       if (-signedKappa > maxLeftKappa) maxLeftKappa = -signedKappa;
     }
 
-    // Never allow hillside offset to cross the center of curvature (stay <= 65% of turn radius R = 1/kappa)
-    let capR = maxRightKappa > 1e-4 ? Math.max(0.5, 0.65 / maxRightKappa - roadHalfW) : maxOffM;
-    let capL = maxLeftKappa > 1e-4 ? Math.max(0.5, 0.65 / maxLeftKappa - roadHalfW) : maxOffM;
+    // Never allow hillside offset to cross the center of curvature (stay <= 60% of turn radius R = 1/kappa)
+    let capR = maxRightKappa > 1e-4 ? Math.max(0.5, 0.6 / maxRightKappa - roadHalfW) : maxOffM;
+    let capL = maxLeftKappa > 1e-4 ? Math.max(0.5, 0.6 / maxLeftKappa - roadHalfW) : maxOffM;
     capR = Math.min(maxOffM, capR);
     capL = Math.min(maxOffM, capL);
 
-    // 2. Non-local road proximity check along both lateral rays (prevents switchback/parallel road burial)
+    // 2. Non-local road proximity check along both lateral rays (handles sharp 90° intersection turns,
+    //    switchbacks, and parallel roads so hillsides NEVER sweep across a turned road ahead/behind!)
     for (const side of [-1, 1] as const) {
       let cap = side === 1 ? capR : capL;
       for (const probe of probeDists) {
@@ -119,14 +130,14 @@ export function computeRoadBankSideCaps(
             if (!bucket) continue;
             for (let b = 0; b < bucket.length; b++) {
               const other = bucket[b];
-              if (Math.abs(other.dist - dist) < 75) continue;
+              if (Math.abs(other.dist - dist) < 16) continue;
               const vx = other.x - f.position.x;
               const vz = other.z - f.position.z;
               const along = vx * tx + vz * tz;
-              if (Math.abs(along) > 40) continue;
+              if (Math.abs(along) > 46) continue;
               const lat = (vx * rx + vz * rz) * side;
-              if (lat > 0) {
-                // Meet halfway between adjacent road segments with generous safety clearance
+              if (lat > roadHalfW + 0.8) {
+                // Meet halfway between adjacent/turning road segments with generous clearance
                 const safeOff = Math.max(0.4, lat * 0.44 - roadHalfW);
                 if (safeOff < cap) cap = safeOff;
               }
@@ -180,7 +191,47 @@ export function computeRoadBankSideCaps(
     return true;
   };
 
-  return { leftCaps, rightCaps, isClearOfRoad };
+  const carveTerrainAroundActiveRoad = (
+    px: number,
+    pz: number,
+    py: number,
+    selfDistM: number,
+  ): number => {
+    const cx = Math.floor(px / cellSize);
+    const cz = Math.floor(pz / cellSize);
+    let nearestSq = 16.5 * 16.5;
+    let nearestY = 0;
+    let found = false;
+
+    for (let dx = -1; dx <= 1; dx++) {
+      for (let dz = -1; dz <= 1; dz++) {
+        const bucket = grid.get(cellKey(cx + dx, cz + dz));
+        if (!bucket) continue;
+        for (let b = 0; b < bucket.length; b++) {
+          const other = bucket[b];
+          if (Math.abs(other.dist - selfDistM) < 14) continue;
+          const vx = other.x - px;
+          const vz = other.z - pz;
+          const dSq = vx * vx + vz * vz;
+          if (dSq < nearestSq) {
+            nearestSq = dSq;
+            nearestY = other.y;
+            found = true;
+          }
+        }
+      }
+    }
+
+    if (!found) return py;
+    const safeCeiling = nearestY - 0.28;
+    if (py <= safeCeiling) return py;
+    const d = Math.sqrt(nearestSq);
+    const t = Math.max(0, Math.min(1, (d - 6.5) / 10.0));
+    const smooth = t * t * (3 - 2 * t);
+    return safeCeiling + (py - safeCeiling) * smooth;
+  };
+
+  return { leftCaps, rightCaps, isClearOfRoad, carveTerrainAroundActiveRoad };
 }
 
 /**
@@ -513,17 +564,42 @@ function rockFacetNoise(dist: number, rowIdx: number): number {
   return (s1 + s2 + s3) * 0.58;
 }
 
+export interface RoadSurfaceGeometries {
+  roadPoints: Road3DPoint[];
+  totalDistanceM: number;
+  stepM: number;
+  sampleCount: number;
+  colsPerRow: number;
+  leftStationCount: number;
+  geoSamples: Array<{ dist: number; frame: RoadFrame3D }>;
+  leftCaps: number[];
+  rightCaps: number[];
+  isClearOfRoad: (x: number, z: number, minClearanceM: number) => boolean;
+  roadGeo: THREE.BufferGeometry;
+  bankGeo: THREE.BufferGeometry;
+  cliffGeo: THREE.BufferGeometry;
+  railGeo: THREE.BufferGeometry;
+  railPostTransforms: THREE.Matrix4[];
+  bollardTransforms: THREE.Matrix4[];
+  sampleFrame: (distanceM: number) => RoadFrame3D;
+  sampleGeometryFrame: (distanceM: number) => RoadFrame3D;
+  openWorldNet: ReturnType<typeof buildBandungOpenWorldNetwork3D>;
+  isCanonicalBandung: boolean;
+}
+
 /**
- * Build the upgraded Bandung–Lembang highland 3D road world:
- * - Sunlit weathered mountain asphalt (albedo + bump + roughness maps)
- * - 3D sculpted corrugated W-beam metallic highway guardrail + steel posts
- * - Stylized faceted sandstone/ochre rock-cut cliff embankment on right shoulder
- * - Lush terraced Lembang tea-plantation hills descending into left valley & crowning right slope
- * - Indonesian white-black-yellow roadside delineator posts
- * - Glowing holographic navigation chevrons smoothly fading ahead of the cyclist
+ * Pure headless geometry generator for the active 3D road, terraced hillsides,
+ * rock-cut cliff, W-beam guardrail, and open-world Bandung network overlay.
+ * Shared by both `buildRoad3DVisual` and automated 3D raycast collision tests.
  */
-export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual {
-  const group = new THREE.Group();
+export function buildRoadSurfaceGeometries(
+  route: Route,
+  asphaltTextures: {
+    map: THREE.CanvasTexture;
+    bumpMap: THREE.CanvasTexture;
+    roughnessMap: THREE.CanvasTexture;
+  },
+): RoadSurfaceGeometries {
   const roadPoints = buildRoad3DPoints(route, 1.25);
   const totalDistanceM =
     roadPoints.length > 0 ? roadPoints[roadPoints.length - 1].distanceM : Math.max(100, route.totalDistanceM);
@@ -536,7 +612,10 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   const sampleGeometryFrame = (distM: number) =>
     sampleRoadFrameAtDistance(roadPoints, Math.max(0, Math.min(totalDistanceM, distM)), false);
 
-  const stepM = Math.max(5.5, Math.min(9.5, totalDistanceM / 920));
+  const isCanonicalBandung = isRouteInBandungRaya(route);
+  const stepM = isCanonicalBandung
+    ? Math.max(4.5, Math.min(7.0, totalDistanceM / 1200))
+    : Math.max(5.5, Math.min(9.5, totalDistanceM / 920));
   const sampleCount = Math.max(2, Math.ceil(totalDistanceM / stepM) + 1);
   const roadHalfW = 3.85;
 
@@ -545,7 +624,52 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     const dist = Math.min(totalDistanceM, i * stepM);
     geoSamples[i] = { dist, frame: sampleGeometryFrame(dist) };
   }
-  const { leftCaps, rightCaps, isClearOfRoad } = computeRoadBankSideCaps(geoSamples, roadHalfW, 130);
+  const {
+    leftCaps,
+    rightCaps,
+    isClearOfRoad: isClearOfActiveRoad,
+    carveTerrainAroundActiveRoad,
+  } = computeRoadBankSideCaps(geoSamples, roadHalfW, 130);
+
+  const openWorldNet = buildBandungOpenWorldNetwork3D(route, geoSamples, asphaltTextures, 1.25);
+
+  // Unified clearance across BOTH the active route AND all 326.6 km of Bandung OSM roads
+  const isClearOfRoad = (x: number, z: number, minClearanceM: number): boolean => {
+    if (!isClearOfActiveRoad(x, z, minClearanceM)) return false;
+    if (openWorldNet && !openWorldNet.isClearOfNetworkRoads(x, z, minClearanceM)) return false;
+    return true;
+  };
+
+  // Precompute per-sample left/right junction opening factors (0 = open side road mouth, 1 = continuous barrier)
+  const leftOpenFactors = new Array<number>(sampleCount).fill(1);
+  const rightOpenFactors = new Array<number>(sampleCount).fill(1);
+  if (openWorldNet) {
+    for (let i = 0; i < sampleCount; i++) {
+      const { dist, frame: f } = geoSamples[i];
+      leftOpenFactors[i] = openWorldNet.getSideOpeningFactor(
+        f.position.x,
+        f.position.z,
+        f.right.x,
+        f.right.z,
+        f.tangent.x,
+        f.tangent.z,
+        -1,
+        dist,
+        totalDistanceM,
+      );
+      rightOpenFactors[i] = openWorldNet.getSideOpeningFactor(
+        f.position.x,
+        f.position.z,
+        f.right.x,
+        f.right.z,
+        f.tangent.x,
+        f.tangent.z,
+        1,
+        dist,
+        totalDistanceM,
+      );
+    }
+  }
 
   // 1. Asphalt Road Ribbon
   const roadPositions: number[] = [];
@@ -558,37 +682,47 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   const bankColors: number[] = [];
   const bankUvs: number[] = [];
   const bankIndices: number[] = [];
+  const bankVertexNearNet = new Uint8Array(sampleCount * 17);
 
   // 3. Dedicated Stylized Faceted Sandstone/Ochre Rock-Cut Cliff (right embankment)
   const cliffPositions: number[] = [];
   const cliffColors: number[] = [];
   const cliffIndices: number[] = [];
 
-  // 4. Sculpted 3D Corrugated W-Beam Metallic Guardrail (6 profile vertices per step!)
+  // 4. Sculpted 3D Corrugated W-Beam Metallic Guardrail (5 profile vertices per step!)
   const railPositions: number[] = [];
   const railIndices: number[] = [];
   const railPostTransforms: THREE.Matrix4[] = [];
   const bollardTransforms: THREE.Matrix4[] = [];
+  const railClearMask = new Array<boolean>(sampleCount).fill(true);
+  const cliffClearMask = new Array<boolean>(sampleCount).fill(true);
   const dummy = new THREE.Object3D();
 
   const tmpColor = new THREE.Color();
 
   // Left valley terraced slope stations: [extraOffFromRoadEdgeM, baseDyM, colorRole]
+  // Note: final 3 entries [14, 3.2, 0.0] stay aligned for teaGarden.ts indexing!
   const leftStations: Array<[number, number, number]> = [
     [130, -34, 4],
-    [70, -19, 3],
-    [34, -9.5, 2],
+    [95, -25.5, 3],
+    [65, -17.5, 3],
+    [42, -11.5, 2],
+    [25, -6.8, 2],
     [14, -3.6, 2],
     [3.2, -0.45, 1],
     [0.0, -0.04, 1],
   ];
   // Right hillside stations (rising behind & seamlessly continuing above the rock cliff)
+  // Note: first 3 entries [0.0, 2.6, 9.5] stay aligned for teaGarden.ts indexing!
   const rightStations: Array<[number, number, number]> = [
     [0.0, -0.04, 1],
     [2.6, 0.12, 1], // grass verge in front of rock cliff
     [9.5, 4.9, 2], // lush tea-terrace crown right atop the rock cut!
-    [26, 10.6, 2],
-    [60, 19.5, 3],
+    [20, 8.6, 2],
+    [34, 12.8, 2],
+    [52, 17.5, 3],
+    [76, 22.8, 3],
+    [102, 27.6, 4],
     [130, 32, 4],
   ];
   const colsPerRow = leftStations.length + rightStations.length;
@@ -605,7 +739,6 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   const cliffPalette = [0x6e5335, 0x8f6e47, 0xa88456, 0x567835];
 
   // 3D W-Beam Guardrail cross-section: [lateralShiftFromRailCenterM, heightAboveRoadM]
-  // Creates a realistic corrugated double-ribbed steel highway rail!
   const wBeamProfile: Array<[number, number]> = [
     [-0.08, 0.84], // top back lip
     [0.07, 0.81], // upper front rib crest
@@ -626,6 +759,8 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     const { dist, frame: f } = geoSamples[i];
     const leftCap = leftCaps[i];
     const rightCap = rightCaps[i];
+    const leftOpen = leftOpenFactors[i];
+    const rightOpen = rightOpenFactors[i];
     const hillFactor = f.elevationM > 800 ? 1.0 : 0.62;
 
     // 1. Asphalt Road vertices
@@ -641,7 +776,43 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     const vCoord = dist / 15.5;
     roadUvs.push(0, vCoord, 1, vCoord);
 
-    // 2. Left & Right Terraced Tea-Plantation Hills (curvature & overlap clamped!)
+    // Canonical Bandung mode uses Real Baked SRTM DEM Terrain Chunks (uniform in ALL browsers & directions!)
+    // so we emit only a sleek 2.8m grassy roadbed collar dipping cleanly into the DEM ground below
+    // instead of route-relative fake cliffs/valleys that flip on U-Turn.
+    if (isCanonicalBandung) {
+      const collarOffs: Array<[number, number]> = [
+        [2.8, -0.42],
+        [0.0, -0.04],
+      ];
+      for (const [eOff, dy] of collarOffs) {
+        const px = f.position.x - f.right.x * (roadHalfW + eOff);
+        const pz = f.position.z - f.right.z * (roadHalfW + eOff);
+        bankVertexNearNet[bankPositions.length / 3] =
+          openWorldNet && !openWorldNet.isClearOfNetworkRoads(px, pz, 14) ? 1 : 0;
+        bankPositions.push(px, f.position.y + dy, pz);
+        tmpColor.setHex(eOff > 0 ? 0x9ab87e : 0xb2ca92);
+        bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+        bankUvs.push(-eOff / 12, dist / 24);
+      }
+      for (const [eOff, dy] of [
+        [0.0, -0.04],
+        [2.8, -0.42],
+      ] as Array<[number, number]>) {
+        const px = f.position.x + f.right.x * (roadHalfW + eOff);
+        const pz = f.position.z + f.right.z * (roadHalfW + eOff);
+        bankVertexNearNet[bankPositions.length / 3] =
+          openWorldNet && !openWorldNet.isClearOfNetworkRoads(px, pz, 14) ? 1 : 0;
+        bankPositions.push(px, f.position.y + dy, pz);
+        tmpColor.setHex(eOff > 0 ? 0x9ab87e : 0xb2ca92);
+        bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
+        bankUvs.push(eOff / 12, dist / 24);
+      }
+      cliffClearMask[i] = false;
+      railClearMask[i] = false;
+      continue;
+    }
+
+    // 2. Left & Right Terraced Tea-Plantation Hills (non-Bandung / synthetic route fallback)
     for (const [extraOff, baseDy, role] of leftStations) {
       const effOff = Math.min(extraOff, leftCap);
       const scaleRatio = extraOff > 0.001 ? effOff / extraOff : 1;
@@ -649,8 +820,19 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
       const px = f.position.x - f.right.x * totalOff;
       const pz = f.position.z - f.right.z * totalOff;
       const w = terrainWave(px, pz);
-      const waveAmp = Math.min(1, effOff / 26) * scaleRatio;
-      const py = f.position.y + baseDy * scaleRatio + w * waveAmp;
+      const waveAmp = Math.min(1, effOff / 26) * scaleRatio * leftOpen;
+      const junctionFlatten = extraOff <= 36 ? 0.15 + 0.85 * leftOpen : 1;
+      let py = f.position.y + baseDy * scaleRatio * junctionFlatten + w * waveAmp;
+      let nearNet = false;
+      if (extraOff > 0.05) {
+        py = carveTerrainAroundActiveRoad(px, pz, py, dist);
+        if (openWorldNet) {
+          const carved = openWorldNet.carveTerrainAroundNetworkRoads(px, pz, py);
+          if (carved !== py || !openWorldNet.isClearOfNetworkRoads(px, pz, 24)) nearNet = true;
+          py = carved;
+        }
+      }
+      bankVertexNearNet[bankPositions.length / 3] = nearNet ? 1 : 0;
       bankPositions.push(px, py, pz);
       tmpColor.setHex(pickTerraceTint(role, f.elevationM));
       bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
@@ -664,29 +846,52 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
       const px = f.position.x + f.right.x * totalOff;
       const pz = f.position.z + f.right.z * totalOff;
       const w = terrainWave(px, pz);
-      const waveAmp = Math.min(1, effOff / 24) * scaleRatio;
-      const py = f.position.y + baseDy * hillFactor * scaleRatio + w * waveAmp;
+      const waveAmp = Math.min(1, effOff / 24) * scaleRatio * rightOpen;
+      let py =
+        rightOpen < 0.99 && extraOff <= 36
+          ? f.position.y + (baseDy * hillFactor * scaleRatio + w * waveAmp) * rightOpen - 0.18 * (1 - rightOpen)
+          : f.position.y + baseDy * hillFactor * scaleRatio + w * waveAmp;
+      let nearNet = false;
+      if (extraOff > 0.05) {
+        py = carveTerrainAroundActiveRoad(px, pz, py, dist);
+        if (openWorldNet) {
+          const carved = openWorldNet.carveTerrainAroundNetworkRoads(px, pz, py);
+          if (carved !== py || !openWorldNet.isClearOfNetworkRoads(px, pz, 24)) nearNet = true;
+          py = carved;
+        }
+      }
+      bankVertexNearNet[bankPositions.length / 3] = nearNet ? 1 : 0;
       bankPositions.push(px, py, pz);
       tmpColor.setHex(pickTerraceTint(role, f.elevationM));
       bankColors.push(tmpColor.r, tmpColor.g, tmpColor.b);
       bankUvs.push(effOff / 18, dist / 34);
     }
 
-    // 3. Faceted Sandstone/Ochre Rock-Cut Cliff along Right Shoulder (tapers cleanly on tight hairpins)
-    const cliffScale = Math.min(1, rightCap / 9.6);
+    // 3. Faceted Sandstone/Ochre Rock-Cut Cliff along Right Shoulder (tapers cleanly on hairpins & intersections)
+    const cliffProbeX = f.position.x + f.right.x * (roadHalfW + 5.0);
+    const cliffProbeZ = f.position.z + f.right.z * (roadHalfW + 5.0);
+    const cliffClear =
+      rightOpen > 0.25 &&
+      (!openWorldNet || openWorldNet.isClearOfNetworkRoads(cliffProbeX, cliffProbeZ, 6.2));
+    cliffClearMask[i] = cliffClear;
+
+    const cliffScale = Math.min(1, rightCap / 9.6) * rightOpen;
     for (let c = 0; c < cliffCols; c++) {
       const [baseOff, baseH, shadeIdx] = cliffProfile[c];
       const crag = c === 0 || c === cliffCols - 1 ? 0 : rockFacetNoise(dist, c) * cliffScale;
       const off = roadHalfW + Math.min(baseOff * cliffScale + crag * 0.85, Math.max(0.4, rightCap));
-      const h = (baseH * hillFactor + Math.abs(crag) * 0.42) * cliffScale;
+      const h = (baseH * hillFactor + Math.abs(crag) * 0.42) * cliffScale - 0.15 * (1 - rightOpen);
       const cx = f.position.x + f.right.x * off;
       const cz = f.position.z + f.right.z * off;
-      const cy = f.position.y + h;
+      let cy = f.position.y + h;
+      cy = carveTerrainAroundActiveRoad(cx, cz, cy, dist);
+      if (openWorldNet) {
+        cy = openWorldNet.carveTerrainAroundNetworkRoads(cx, cz, cy);
+      }
       cliffPositions.push(cx, cy, cz);
 
       const baseHex = cliffPalette[shadeIdx];
       tmpColor.setHex(baseHex);
-      // Subtle per-facet sunlit ochre variation
       const brightDelta = crag * 0.08;
       cliffColors.push(
         Math.min(1, Math.max(0, tmpColor.r + brightDelta)),
@@ -699,8 +904,12 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     const railOff = roadHalfW + 0.62;
     const grBaseX = f.position.x - f.right.x * railOff;
     const grBaseZ = f.position.z - f.right.z * railOff;
+    const railClear =
+      leftOpen >= 0.65 &&
+      (!openWorldNet || openWorldNet.isClearOfNetworkRoads(grBaseX, grBaseZ, 5.4));
+    railClearMask[i] = railClear;
+
     for (const [latShift, yOff] of wBeamProfile) {
-      // +latShift pushes beam face toward road (+f.right)
       railPositions.push(
         grBaseX + f.right.x * latShift,
         f.position.y + yOff,
@@ -708,19 +917,21 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
       );
     }
 
-    // Galvanized Steel Guardrail Support Posts
-    dummy.position.set(
-      grBaseX - f.right.x * 0.12,
-      f.position.y + 0.42,
-      grBaseZ - f.right.z * 0.12,
-    );
-    dummy.rotation.set(0, Math.atan2(f.tangent.x, f.tangent.z), 0);
-    dummy.scale.set(1, 1, 1);
-    dummy.updateMatrix();
-    railPostTransforms.push(dummy.matrix.clone());
+    // Galvanized Steel Guardrail Support Posts (omitted cleanly across left-hand intersection mouths!)
+    if (railClear) {
+      dummy.position.set(
+        grBaseX - f.right.x * 0.12,
+        f.position.y + 0.42,
+        grBaseZ - f.right.z * 0.12,
+      );
+      dummy.rotation.set(0, Math.atan2(f.tangent.x, f.tangent.z), 0);
+      dummy.scale.set(1, 1, 1);
+      dummy.updateMatrix();
+      railPostTransforms.push(dummy.matrix.clone());
+    }
 
-    // Indonesian White/Black/Yellow Delineator Bollards on Right Shoulder every ~22m
-    if (i % 3 === 1) {
+    // Indonesian White/Black/Yellow Delineator Bollards on Right Shoulder every ~22m (omitted at right junctions!)
+    if (i % 3 === 1 && rightOpen >= 0.65 && (!openWorldNet || openWorldNet.isClearOfNetworkRoads(f.position.x + f.right.x * (roadHalfW + 1.05), f.position.z + f.right.z * (roadHalfW + 1.05), 5.4))) {
       const bOff = roadHalfW + 1.05;
       dummy.position.set(
         f.position.x + f.right.x * bOff,
@@ -732,33 +943,107 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
       dummy.updateMatrix();
       bollardTransforms.push(dummy.matrix.clone());
     }
+  }
 
-    if (i < sampleCount - 1) {
-      // Road triangles
-      const r0 = i * 2;
-      roadIndices.push(r0, r0 + 1, r0 + 2, r0 + 1, r0 + 3, r0 + 2);
-
-      // Terrain strips
-      const row0 = i * colsPerRow;
-      const row1 = (i + 1) * colsPerRow;
-      for (let c = 0; c < leftStations.length - 1; c++) {
-        bankIndices.push(row0 + c, row0 + c + 1, row1 + c, row0 + c + 1, row1 + c + 1, row1 + c);
+  const bankQuadBridgesSideRoad = (i0: number, i1: number, i2: number, i3: number): boolean => {
+    if (!openWorldNet) return false;
+    if (
+      bankVertexNearNet[i0] === 0 &&
+      bankVertexNearNet[i1] === 0 &&
+      bankVertexNearNet[i2] === 0 &&
+      bankVertexNearNet[i3] === 0
+    ) {
+      return false;
+    }
+    const x0 = bankPositions[i0 * 3];
+    const y0 = bankPositions[i0 * 3 + 1];
+    const z0 = bankPositions[i0 * 3 + 2];
+    const x1 = bankPositions[i1 * 3];
+    const y1 = bankPositions[i1 * 3 + 1];
+    const z1 = bankPositions[i1 * 3 + 2];
+    const x2 = bankPositions[i2 * 3];
+    const y2 = bankPositions[i2 * 3 + 1];
+    const z2 = bankPositions[i2 * 3 + 2];
+    const x3 = bankPositions[i3 * 3];
+    const y3 = bankPositions[i3 * 3 + 1];
+    const z3 = bankPositions[i3 * 3 + 2];
+    const maxY = Math.max(y0, y1, y2, y3);
+    // Probe centroid + 4 corners + lateral quarter-points so wide outer hillside quads
+    // NEVER bridge over a branching side street anywhere along its length
+    const mx = (x0 + x1 + x2 + x3) * 0.25;
+    const mz = (z0 + z1 + z2 + z3) * 0.25;
+    const probes: Array<[number, number]> = [
+      [mx, mz],
+      [x0, z0],
+      [x1, z1],
+      [x2, z2],
+      [x3, z3],
+      [(x0 + x1) * 0.5, (z0 + z1) * 0.5],
+      [(x2 + x3) * 0.5, (z2 + z3) * 0.5],
+    ];
+    for (const [px, pz] of probes) {
+      const netY = openWorldNet.getNearestNetworkRoadY(px, pz, 11.5);
+      if (netY !== null && maxY > netY - 0.12) {
+        return true;
       }
-      const rStart = leftStations.length;
-      for (let c = 0; c < rightStations.length - 1; c++) {
-        const a = row0 + rStart + c;
-        const b = row1 + rStart + c;
-        bankIndices.push(a, a + 1, b, a + 1, b + 1, b);
-      }
+    }
+    return false;
+  };
 
-      // Faceted Cliff triangles
+  for (let i = 0; i < sampleCount - 1; i++) {
+    // Road triangles
+    const r0 = i * 2;
+    roadIndices.push(r0, r0 + 1, r0 + 2, r0 + 1, r0 + 3, r0 + 2);
+
+    if (isCanonicalBandung) {
+      // Sleek 4-column grassy shoulder collar (2 left, 2 right), omitted cleanly at intersection mouths
+      const row0 = i * 4;
+      const row1 = (i + 1) * 4;
+      if (leftOpenFactors[i] >= 0.65 && leftOpenFactors[i + 1] >= 0.65) {
+        if (!bankQuadBridgesSideRoad(row0, row0 + 1, row1, row1 + 1)) {
+          bankIndices.push(row0, row0 + 1, row1, row0 + 1, row1 + 1, row1);
+        }
+      }
+      if (rightOpenFactors[i] >= 0.65 && rightOpenFactors[i + 1] >= 0.65) {
+        if (!bankQuadBridgesSideRoad(row0 + 2, row0 + 3, row1 + 2, row1 + 3)) {
+          bankIndices.push(row0 + 2, row0 + 3, row1 + 2, row0 + 3, row1 + 3, row1 + 2);
+        }
+      }
+      continue;
+    }
+
+    // Terrain strips (skip any quad that would bridge above a branching side street)
+    const row0 = i * colsPerRow;
+    const row1 = (i + 1) * colsPerRow;
+    for (let c = 0; c < leftStations.length - 1; c++) {
+      const a0 = row0 + c;
+      const a1 = row0 + c + 1;
+      const b0 = row1 + c;
+      const b1 = row1 + c + 1;
+      if (bankQuadBridgesSideRoad(a0, a1, b0, b1)) continue;
+      bankIndices.push(a0, a1, b0, a1, b1, b0);
+    }
+    const rStart = leftStations.length;
+    for (let c = 0; c < rightStations.length - 1; c++) {
+      const a0 = row0 + rStart + c;
+      const a1 = row0 + rStart + c + 1;
+      const b0 = row1 + rStart + c;
+      const b1 = row1 + rStart + c + 1;
+      if (bankQuadBridgesSideRoad(a0, a1, b0, b1)) continue;
+      bankIndices.push(a0, a1, b0, a1, b1, b0);
+    }
+
+    // Faceted Cliff triangles (skip cleanly across right-hand intersection mouths)
+    if (cliffClearMask[i] && cliffClearMask[i + 1]) {
       const c0 = i * cliffCols;
       const c1 = (i + 1) * cliffCols;
       for (let c = 0; c < cliffCols - 1; c++) {
         cliffIndices.push(c0 + c, c0 + c + 1, c1 + c, c0 + c + 1, c1 + c + 1, c1 + c);
       }
+    }
 
-      // 3D W-Beam Guardrail triangles
+    // 3D W-Beam Guardrail triangles (skip cleanly across left-hand intersection mouths!)
+    if (railClearMask[i] && railClearMask[i + 1]) {
       const g0 = i * railCols;
       const g1 = (i + 1) * railCols;
       for (let c = 0; c < railCols - 1; c++) {
@@ -767,13 +1052,93 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     }
   }
 
-  // Asphalt Road Mesh (PBR with Bump & Roughness Maps)
-  const asphalt = createAsphaltTextures(maxAnisotropy);
   const roadGeo = new THREE.BufferGeometry();
   roadGeo.setAttribute('position', new THREE.Float32BufferAttribute(roadPositions, 3));
   roadGeo.setAttribute('normal', new THREE.Float32BufferAttribute(roadNormals, 3));
   roadGeo.setAttribute('uv', new THREE.Float32BufferAttribute(roadUvs, 2));
   roadGeo.setIndex(roadIndices);
+
+  const bankGeo = new THREE.BufferGeometry();
+  bankGeo.setAttribute('position', new THREE.Float32BufferAttribute(bankPositions, 3));
+  bankGeo.setAttribute('color', new THREE.Float32BufferAttribute(bankColors, 3));
+  bankGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bankUvs, 2));
+  bankGeo.setIndex(bankIndices);
+  bankGeo.computeVertexNormals();
+
+  const cliffGeo = new THREE.BufferGeometry();
+  cliffGeo.setAttribute('position', new THREE.Float32BufferAttribute(cliffPositions, 3));
+  cliffGeo.setAttribute('color', new THREE.Float32BufferAttribute(cliffColors, 3));
+  cliffGeo.setIndex(cliffIndices);
+  cliffGeo.computeVertexNormals();
+
+  const railGeo = new THREE.BufferGeometry();
+  railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
+  railGeo.setIndex(railIndices);
+  railGeo.computeVertexNormals();
+
+  return {
+    roadPoints,
+    totalDistanceM,
+    stepM,
+    sampleCount,
+    colsPerRow,
+    leftStationCount: leftStations.length,
+    geoSamples,
+    leftCaps,
+    rightCaps,
+    isClearOfRoad,
+    roadGeo,
+    bankGeo,
+    cliffGeo,
+    railGeo,
+    railPostTransforms,
+    bollardTransforms,
+    sampleFrame,
+    sampleGeometryFrame,
+    openWorldNet,
+    isCanonicalBandung,
+  };
+}
+
+/**
+ * Build the upgraded Bandung–Lembang highland 3D road world:
+ * - Sunlit weathered mountain asphalt (albedo + bump + roughness maps)
+ * - 3D sculpted corrugated W-beam metallic highway guardrail + steel posts
+ * - Stylized faceted sandstone/ochre rock-cut cliff embankment on right shoulder
+ * - Lush terraced Lembang tea-plantation hills descending into left valley & crowning right slope
+ * - Indonesian white-black-yellow roadside delineator posts
+ * - Glowing holographic navigation chevrons smoothly fading ahead of the cyclist
+ */
+export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual {
+  const group = new THREE.Group();
+  const loopable = route.loopable;
+  const asphalt = createAsphaltTextures(maxAnisotropy);
+  const geom = buildRoadSurfaceGeometries(route, asphalt);
+  const {
+    roadPoints,
+    totalDistanceM,
+    stepM,
+    sampleCount,
+    colsPerRow,
+    leftStationCount,
+    leftCaps,
+    rightCaps,
+    isClearOfRoad,
+    roadGeo,
+    bankGeo,
+    cliffGeo,
+    railGeo,
+    railPostTransforms,
+    bollardTransforms,
+    sampleFrame,
+    sampleGeometryFrame,
+    openWorldNet,
+    isCanonicalBandung,
+  } = geom;
+
+  if (openWorldNet) {
+    group.add(openWorldNet.group);
+  }
 
   const roadMat = new THREE.MeshStandardMaterial({
     map: asphalt.map,
@@ -782,6 +1147,9 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     roughnessMap: asphalt.roughnessMap,
     roughness: 0.92,
     metalness: 0.06,
+    polygonOffset: isCanonicalBandung,
+    polygonOffsetFactor: -1,
+    polygonOffsetUnits: -1,
   });
   const roadMesh = new THREE.Mesh(roadGeo, roadMat);
   roadMesh.receiveShadow = true;
@@ -789,12 +1157,6 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
 
   // Terraced Tea-Plantation Hillside Mesh
   const teaTex = createTeaTerraceTexture(maxAnisotropy);
-  const bankGeo = new THREE.BufferGeometry();
-  bankGeo.setAttribute('position', new THREE.Float32BufferAttribute(bankPositions, 3));
-  bankGeo.setAttribute('color', new THREE.Float32BufferAttribute(bankColors, 3));
-  bankGeo.setAttribute('uv', new THREE.Float32BufferAttribute(bankUvs, 2));
-  bankGeo.setIndex(bankIndices);
-  bankGeo.computeVertexNormals();
   const bankMat = new THREE.MeshStandardMaterial({
     map: teaTex.map,
     bumpMap: teaTex.bumpMap,
@@ -809,11 +1171,6 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   group.add(bankMesh);
 
   // Stylized Faceted Rock-Cut Cliff Mesh (flatShading: true for painterly geological planes!)
-  const cliffGeo = new THREE.BufferGeometry();
-  cliffGeo.setAttribute('position', new THREE.Float32BufferAttribute(cliffPositions, 3));
-  cliffGeo.setAttribute('color', new THREE.Float32BufferAttribute(cliffColors, 3));
-  cliffGeo.setIndex(cliffIndices);
-  cliffGeo.computeVertexNormals();
   const cliffMat = new THREE.MeshStandardMaterial({
     vertexColors: true,
     flatShading: true,
@@ -827,10 +1184,6 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
   group.add(cliffMesh);
 
   // 3D Corrugated Metallic W-Beam Guardrail + Steel I-Beam Posts
-  const railGeo = new THREE.BufferGeometry();
-  railGeo.setAttribute('position', new THREE.Float32BufferAttribute(railPositions, 3));
-  railGeo.setIndex(railIndices);
-  railGeo.computeVertexNormals();
   const railMat = new THREE.MeshStandardMaterial({
     color: 0xb7c0cb,
     roughness: 0.34,
@@ -957,9 +1310,19 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     }
   };
 
-  const disposeGarden = addTeaGarden({ group, totalDistanceM }, bankGeo, stepM, colsPerRow, leftStations.length);
+  const disposeGarden = isCanonicalBandung
+    ? () => {}
+    : addTeaGarden(
+        { group, totalDistanceM },
+        bankGeo,
+        stepM,
+        colsPerRow,
+        leftStationCount,
+        isClearOfRoad,
+      );
   const dispose = () => {
     disposeGarden();
+    openWorldNet?.dispose();
     asphalt.map.dispose();
     asphalt.bumpMap.dispose();
     asphalt.roughnessMap.dispose();
@@ -988,11 +1351,27 @@ export function buildRoad3DVisual(route: Route, maxAnisotropy = 8): Road3DVisual
     return side === 1 ? rightCaps[idx] : leftCaps[idx];
   };
 
+  const firstGps = route.points[0];
+  const worldOrigin: WorldOriginSpec | undefined = isCanonicalBandung
+    ? BANDUNG_WORLD_ORIGIN
+    : firstGps && firstGps.lat !== undefined && firstGps.lon !== undefined
+      ? {
+          lat: firstGps.lat,
+          lon: firstGps.lon,
+          baseEleM: firstGps.elevationM,
+          eleScale: 1.25,
+          cosLat: Math.cos((firstGps.lat * Math.PI) / 180),
+        }
+      : undefined;
+
   return {
     group,
     roadPoints,
     totalDistanceM,
     loopable,
+    hasOpenWorldNetwork: openWorldNet !== null,
+    isCanonicalBandung,
+    worldOrigin,
     updateChevrons,
     sampleFrame,
     sampleGeometryFrame,

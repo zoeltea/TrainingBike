@@ -14,6 +14,9 @@ import { SensorsPage } from './pages/SensorsPage';
 import { HistoryPage } from './pages/HistoryPage';
 import { GaragePage } from './pages/GaragePage';
 import { ProfilePage } from './pages/ProfilePage';
+import { preloadCoreGlbAssets } from './core/world3d/glbAssetLoader';
+import { preloadCoreSceneryAssets } from './core/world3d/sceneryAssetLoader';
+import { loadBandungWorldManifest } from './core/world3d/worldManifestLoader';
 
 export function App() {
   const init = useAppStore((s) => s.init);
@@ -25,6 +28,11 @@ export function App() {
 
   useEffect(() => {
     void init();
+    // Pre-warm modular cyclist, bike & core Indonesian scenery GLBs immediately at app boot
+    // so entering 3D World or Garage mounts real GLB models on frame 0 with zero blink!
+    void preloadCoreGlbAssets();
+    void preloadCoreSceneryAssets();
+    void loadBandungWorldManifest().catch(() => undefined);
   }, [init]);
 
   useEffect(() => {

@@ -793,6 +793,51 @@ func (p *PostgresStore) GetUserBestSegmentEffort(ctx context.Context, segmentID,
 	return &e, nil
 }
 
+func (p *PostgresStore) ListActiveWorldCustomProps(ctx context.Context, worldID string) ([]store.WorldCustomProp, error) {
+	rows, err := p.pool.Query(ctx, `
+		SELECT id, world_id, chunk_key, asset_id, lat, lon, ele_m, yaw_deg, scale, lod, label, active, updated_at
+		FROM world_custom_props
+		WHERE world_id = $1 AND active = TRUE
+		ORDER BY id ASC
+	`, worldID)
+	if err != nil {
+		return nil, mapPgErr(err)
+	}
+	defer rows.Close()
+	out := make([]store.WorldCustomProp, 0)
+	for rows.Next() {
+		var pr store.WorldCustomProp
+		if err := rows.Scan(&pr.ID, &pr.WorldID, &pr.ChunkKey, &pr.AssetID, &pr.Lat, &pr.Lon,
+			&pr.EleM, &pr.YawDeg, &pr.Scale, &pr.LOD, &pr.Label, &pr.Active, &pr.UpdatedAt); err != nil {
+			return nil, err
+		}
+		out = append(out, pr)
+	}
+	return out, rows.Err()
+}
+
+func (p *PostgresStore) UpsertWorldCustomProp(ctx context.Context, prop *store.WorldCustomProp) error {
+	_, err := p.pool.Exec(ctx, `
+		INSERT INTO world_custom_props (
+			id, world_id, chunk_key, asset_id, lat, lon, ele_m, yaw_deg, scale, lod, label, active, created_at, updated_at
+		) VALUES ($1,$2,$3,$4,$5,$6,$7,$8,$9,$10,$11,$12,NOW(),NOW())
+		ON CONFLICT (id) DO UPDATE SET
+			chunk_key = EXCLUDED.chunk_key,
+			asset_id = EXCLUDED.asset_id,
+			lat = EXCLUDED.lat,
+			lon = EXCLUDED.lon,
+			ele_m = EXCLUDED.ele_m,
+			yaw_deg = EXCLUDED.yaw_deg,
+			scale = EXCLUDED.scale,
+			lod = EXCLUDED.lod,
+			label = EXCLUDED.label,
+			active = EXCLUDED.active,
+			updated_at = NOW()
+	`, prop.ID, prop.WorldID, prop.ChunkKey, prop.AssetID, prop.Lat, prop.Lon,
+		prop.EleM, prop.YawDeg, prop.Scale, prop.LOD, prop.Label, prop.Active)
+	return mapPgErr(err)
+}
+
 func nullStr(s string) *string {
 	if s == "" {
 		return nil

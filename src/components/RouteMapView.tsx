@@ -17,6 +17,25 @@ import {
   getGoogleTileUrl,
   makeTileCacheKey,
 } from '../core/routes/offlineMapPack';
+import {
+  BANDUNG_JUNCTION_NODES,
+  BANDUNG_OPEN_EDGES,
+} from '../core/routes/bandungNetworkData';
+
+const BANDUNG_EDGE_BBOXES = BANDUNG_OPEN_EDGES.map((edge) => {
+  let minLat = 90;
+  let maxLat = -90;
+  let minLon = 180;
+  let maxLon = -180;
+  for (const p of edge.points) {
+    if (p.lat === undefined || p.lon === undefined) continue;
+    if (p.lat < minLat) minLat = p.lat;
+    if (p.lat > maxLat) maxLat = p.lat;
+    if (p.lon < minLon) minLon = p.lon;
+    if (p.lon > maxLon) maxLon = p.lon;
+  }
+  return { edge, minLat, maxLat, minLon, maxLon };
+});
 
 type MapLayer = 'roadmap' | 'hybrid' | 'offline';
 
@@ -55,6 +74,8 @@ export function RouteMapView({
   const isPip = variant === 'pip';
   const mapDots = useOnlineStore((s) => s.mapDots);
   const onlineBots = useOnlineStore((s) => s.onlineBots);
+  const onlineRiders = useOnlineStore((s) => s.onlineRiders);
+  const selfUid = useOnlineStore((s) => s.user?.id);
   const onlineSessionMode = useOnlineStore((s) => s.sessionMode);
   const [layer, setLayer] = useState<MapLayer>('roadmap');
   const [followRider, setFollowRider] = useState(!compact);
@@ -194,6 +215,20 @@ export function RouteMapView({
     };
   };
 
+  const isBandungArea =
+    bounds.minLat >= -7.22 &&
+    bounds.maxLat <= -6.65 &&
+    bounds.minLon >= 107.35 &&
+    bounds.maxLon <= 107.9;
+
+  const visibleBandungEdges = isBandungArea
+    ? BANDUNG_EDGE_BBOXES.filter(({ minLat, maxLat, minLon, maxLon }) => {
+        const pNW = project(maxLat, minLon);
+        const pSE = project(minLat, maxLon);
+        return pSE.x >= -36 && pNW.x <= viewW + 36 && pSE.y >= -36 && pNW.y <= viewH + 36;
+      })
+    : [];
+
   const tiles = tileCoords
     .map((t) => {
       const cached = cachedTileUrls[t.cacheKey];
@@ -270,6 +305,59 @@ export function RouteMapView({
         preserveAspectRatio="none"
         className="absolute inset-0 w-full h-full pointer-events-none"
       >
+        {/* Full Open Bandung Raya OSM Road Network underneath active route (zero cutoffs!) */}
+        {visibleBandungEdges.map(({ edge }) => {
+          const polyPts = edge.points
+            .filter((p) => p.lat !== undefined && p.lon !== undefined)
+            .map((p) => {
+              const pt = project(p.lat!, p.lon!);
+              return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+            })
+            .join(' ');
+          return (
+            <g key={`bg-osm-${edge.id}`}>
+              <polyline
+                fill="none"
+                stroke="#0c0d0f"
+                strokeWidth={isPip ? 3.8 : compact ? 4.4 : 5.4}
+                strokeOpacity={0.55}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={polyPts}
+              />
+              <polyline
+                fill="none"
+                stroke="#e2e8f0"
+                strokeWidth={isPip ? 2.0 : compact ? 2.2 : 2.8}
+                strokeOpacity={isPip ? 0.56 : 0.65}
+                strokeLinecap="round"
+                strokeLinejoin="round"
+                points={polyPts}
+              />
+            </g>
+          );
+        })}
+
+        {/* Real OSM Simpang 3 / Simpang 4 intersection markers */}
+        {isBandungArea &&
+          activeZoom >= 13 &&
+          BANDUNG_JUNCTION_NODES.map((jNode) => {
+            const pt = project(jNode.lat, jNode.lon);
+            if (pt.x < -12 || pt.x > viewW + 12 || pt.y < -12 || pt.y > viewH + 12) return null;
+            return (
+              <circle
+                key={`bg-junc-${jNode.id}`}
+                cx={pt.x}
+                cy={pt.y}
+                r={isPip ? 2.2 : 3.0}
+                fill="#131518"
+                stroke="#f4f4f2"
+                strokeWidth={1.1}
+                opacity={0.82}
+              />
+            );
+          })}
+
         <polyline
           fill="none"
           stroke="#0c0d0f"
@@ -347,41 +435,52 @@ export function RouteMapView({
             );
           })}
 
-        {/* Live Online Riders & RoboPacer Beacon Dots on Route Map */}
+        {/* Live Online Server Bots (supports both GPS open-world & 1D peloton) */}
         {onlineSessionMode === 'online' &&
           onlineBots.map((bot) => {
-            const bs = getRouteStateAtDistance(route, bot.d);
-            if (bs.lat === undefined || bs.lon === undefined) return null;
-            const pt = project(bs.lat, bs.lon);
+            const hasBotGps =
+              bot.lat !== undefined && bot.lon !== undefined && (bot.lat !== 0 || bot.lon !== 0);
+            const bs = hasBotGps ? null : getRouteStateAtDistance(route, bot.d);
+            const lat = hasBotGps ? bot.lat! : bs?.lat;
+            const lon = hasBotGps ? bot.lon! : bs?.lon;
+            if (lat === undefined || lon === undefined) return null;
+            const pt = project(lat, lon);
             if (pt.x < -12 || pt.x > viewW + 12 || pt.y < -12 || pt.y > viewH + 12) return null;
             const isPacer = bot.role === 'pacer';
             return (
               <g key={`bot-dot-${bot.uid}`} transform={`translate(${pt.x}, ${pt.y})`}>
                 {isPacer && <circle r={isPip ? 8 : 10} fill={bot.jersey || '#eab308'} fillOpacity={0.32} />}
                 <circle
-                  r={isPacer ? (isPip ? 4.5 : 5.5) : 2.8}
+                  r={isPacer ? (isPip ? 4.5 : 5.5) : 3.2}
                   fill={bot.jersey || '#38bdf8'}
                   stroke={isPacer ? '#f4f4f2' : '#0c0d0f'}
-                  strokeWidth={isPacer ? 1.6 : 1}
+                  strokeWidth={isPacer ? 1.6 : 1.1}
                 />
               </g>
             );
           })}
 
+        {/* Global distant map dots (excluding self & riders already rendered at 4 Hz) */}
         {onlineSessionMode === 'online' &&
-          mapDots.map((dot) => {
-            if (!Number.isFinite(dot.lat) || !Number.isFinite(dot.lon)) return null;
-            const pt = project(dot.lat, dot.lon);
-            if (pt.x < -10 || pt.x > viewW + 10 || pt.y < -10 || pt.y > viewH + 10) return null;
-            return (
-              <g key={`dot-${dot.uid}`} transform={`translate(${pt.x}, ${pt.y})`}>
-                <circle r={isPip ? 5 : 6.5} fill={dot.jersey || '#38bdf8'} fillOpacity={0.28} />
-                <circle r={isPip ? 3 : 4} fill={dot.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.2} />
-              </g>
-            );
-          })}
+          mapDots
+            .filter(
+              (dot) =>
+                dot.uid !== selfUid &&
+                !onlineRiders.some((r) => r.uid === dot.uid && (r.lat || r.lon)),
+            )
+            .map((dot) => {
+              if (!Number.isFinite(dot.lat) || !Number.isFinite(dot.lon)) return null;
+              const pt = project(dot.lat, dot.lon);
+              if (pt.x < -10 || pt.x > viewW + 10 || pt.y < -10 || pt.y > viewH + 10) return null;
+              return (
+                <g key={`dot-${dot.uid}`} transform={`translate(${pt.x}, ${pt.y})`}>
+                  <circle r={isPip ? 5 : 6.5} fill={dot.jersey || '#38bdf8'} fillOpacity={0.28} />
+                  <circle r={isPip ? 3 : 4} fill={dot.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.2} />
+                </g>
+              );
+            })}
 
-        {/* Crisp Vermilion Cyclist Marker */}
+        {/* Crisp Vermilion Cyclist Marker (Self) */}
         {!compact && (
           <g transform={`translate(${riderPt.x}, ${riderPt.y})`}>
             <circle r={isPip ? 11 : 14} fill="#f05423" fillOpacity={0.22} />
@@ -394,6 +493,63 @@ export function RouteMapView({
             </g>
           </g>
         )}
+
+        {/* Real-Time 4 Hz Online Human Riders rendered ABOVE self halo with heading arrow & anti-overlap */}
+        {onlineSessionMode === 'online' &&
+          onlineRiders
+            .filter((r) => r.uid !== selfUid && r.lat !== undefined && r.lon !== undefined && (r.lat !== 0 || r.lon !== 0))
+            .map((r, idx) => {
+              const rawPt = project(r.lat!, r.lon!);
+              if (rawPt.x < -16 || rawPt.x > viewW + 16 || rawPt.y < -16 || rawPt.y > viewH + 16) {
+                return null;
+              }
+              // Prevent overlapping directly underneath self marker when riding side-by-side (0-5m)!
+              const dSelf = Math.hypot(rawPt.x - riderPt.x, rawPt.y - riderPt.y);
+              let drawX = rawPt.x;
+              let drawY = rawPt.y;
+              if (!compact && dSelf < (isPip ? 8 : 11)) {
+                const ang = ((idx * 1.9 + 0.65) % (Math.PI * 2));
+                const nudge = isPip ? 9 : 12;
+                drawX = riderPt.x + Math.cos(ang) * nudge;
+                drawY = riderPt.y + Math.sin(ang) * nudge;
+              }
+              const rHdg = r.hdg ?? 0;
+              return (
+                <g key={`live-human-${r.uid}`} transform={`translate(${drawX}, ${drawY})`}>
+                  <circle r={isPip ? 8.5 : 10.5} fill="#22d3ee" fillOpacity={0.28} />
+                  <circle
+                    r={isPip ? 5.2 : 6.5}
+                    fill={r.jersey || '#06b6d4'}
+                    stroke="#ffffff"
+                    strokeWidth={1.8}
+                  />
+                  <g transform={`rotate(${rHdg})`}>
+                    <polygon
+                      points={isPip ? '0,-3.5 2.4,2 0,0.8 -2.4,2' : '0,-4.5 3,2.6 0,1 -3,2.6'}
+                      fill="#ffffff"
+                    />
+                  </g>
+                  {!isPip && (
+                    <g transform="translate(8, 3)">
+                      <rect
+                        x={-2}
+                        y={-9}
+                        width={Math.min(12, r.name.length) * 5.6 + 8}
+                        height={13}
+                        rx={3}
+                        fill="#0c0d0f"
+                        fillOpacity={0.88}
+                        stroke="#22d3ee"
+                        strokeWidth={0.8}
+                      />
+                      <text fill="#e0f2fe" fontSize="9.5" fontWeight="600">
+                        {r.name.slice(0, 12)}
+                      </text>
+                    </g>
+                  )}
+                </g>
+              );
+            })}
       </svg>
 
       {/* PiP Compact Controls (zero backdrop-blur) */}

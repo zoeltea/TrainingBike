@@ -45,6 +45,9 @@ const _standAxisW = new THREE.Vector3();
 const _standUprightQ = new THREE.Quaternion();
 const _standPelWorldQ = new THREE.Quaternion();
 const _standPelParentQ = new THREE.Quaternion();
+const _footAnkleQ = new THREE.Quaternion();
+const _cleatOffW = new THREE.Vector3();
+const _saddleShiftMat = new THREE.Matrix4().makeTranslation(0, -0.025, 0.008);
 
 const _poleKneeLLocal = new THREE.Vector3(0.08, 0.1, 1).normalize();
 const _poleKneeRLocal = new THREE.Vector3(-0.08, 0.1, 1).normalize();
@@ -198,7 +201,12 @@ function graftModularPartOntoMasterBike(
       );
       const inverses = oldSkel.boneInverses.map((inv) => inv.clone());
       masterBikeRigGroup.add(sm);
-      sm.bind(new THREE.Skeleton(mappedBones, inverses), sm.bindMatrix.clone());
+      const nextBindMatrix = sm.bindMatrix.clone();
+      // Match calibrated seatpost height (-2.5 cm down along seat tube) with Bike_Saddle_Seatpost
+      if (sm.name.includes('Seatpost')) {
+        nextBindMatrix.premultiply(_saddleShiftMat);
+      }
+      sm.bind(new THREE.Skeleton(mappedBones, inverses), nextBindMatrix);
     } else {
       masterBikeRigGroup.add(m);
     }
@@ -401,8 +409,16 @@ export function buildModularGlbRig(
       m.castShadow = castShadow;
       m.receiveShadow = true;
       m.frustumCulled = false;
+
+      // Calibrate saddle height (-2.5 cm down along seat tube) for realistic pro road bike fit
+      if ((m as THREE.SkinnedMesh).isSkinnedMesh && m.name.includes('Saddle')) {
+        (m as THREE.SkinnedMesh).bindMatrix.premultiply(_saddleShiftMat);
+      }
     }
   });
+
+  const pedalLBone = masterBonesByName.get('Pedal.L') ?? masterBonesByName.get('PedalL') ?? null;
+  const pedalRBone = masterBonesByName.get('Pedal.R') ?? masterBonesByName.get('PedalR') ?? null;
 
   // 2. Graft chosen Frameset & Wheelset SkinnedMeshes onto the Master Bike_Rig skeleton!
   graftModularPartOntoMasterBike(
@@ -641,6 +657,42 @@ export function buildModularGlbRig(
   // Attach head accessories (Sport Hijab, Ponytail, Bun, Beard, MTB Visor, TT Teardrop) to Head bone
   const moveHeadAccessories = attachHeadAccessories(charRoot, headBone, avatar, extraGeos, extraMats, castShadow);
 
+  const thighLBone = getCharBone('Thigh.L', 'ThighL');
+  const shinLBone = getCharBone('Shin.L', 'ShinL');
+  const footLBone = getCharBone('Foot.L', 'FootL');
+  const thighRBone = getCharBone('Thigh.R', 'ThighR');
+  const shinRBone = getCharBone('Shin.R', 'ShinR');
+  const footRBone = getCharBone('Foot.R', 'FootR');
+  const upperArmLBone = getCharBone('UpperArm.L', 'UpperArmL');
+  const forearmLBone = getCharBone('Forearm.L', 'ForearmL');
+  const handLBone = getCharBone('Hand.L', 'HandL');
+  const upperArmRBone = getCharBone('UpperArm.R', 'UpperArmR');
+  const forearmRBone = getCharBone('Forearm.R', 'ForearmR');
+  const handRBone = getCharBone('Hand.R', 'HandR');
+
+  // Calibrate exact forefoot/cleat offset & level-shoe quaternion in REST pose BEFORE running animations!
+  // In rest pose, Cyclist_Shoes_Mesh sits flat on Y = 0.011m (heel Z = -0.056m, ball/cleat Z = +0.128m, toe Z = +0.232m).
+  charRoot.updateMatrixWorld(true);
+  const restFootLQuat = new THREE.Quaternion();
+  const restFootRQuat = new THREE.Quaternion();
+  const cleatLocalL = new THREE.Vector3();
+  const cleatLocalR = new THREE.Vector3();
+  const hasCleatCalibration = Boolean(footLBone && footRBone && pedalLBone && pedalRBone);
+  if (footLBone && footRBone) {
+    const restPosL = new THREE.Vector3().setFromMatrixPosition(footLBone.matrixWorld);
+    const restPosR = new THREE.Vector3().setFromMatrixPosition(footRBone.matrixWorld);
+    footLBone.getWorldQuaternion(restFootLQuat);
+    footRBone.getWorldQuaternion(restFootRQuat);
+    cleatLocalL
+      .set(restPosL.x, 0.011, 0.128)
+      .sub(restPosL)
+      .applyQuaternion(restFootLQuat.clone().invert());
+    cleatLocalR
+      .set(restPosR.x, 0.011, 0.128)
+      .sub(restPosR)
+      .applyQuaternion(restFootRQuat.clone().invert());
+  }
+
   // Subtle body silhouette scaling ratios (applied after initial mixer pose)
   const bodyScaleX: Record<RiderAvatarConfig['body'], number> = {
     male_lean: 0.94,
@@ -692,20 +744,7 @@ export function buildModularGlbRig(
   bikeWheelMixer.setTime(wheelRange.start);
   charMixer.setTime(charRange.start);
 
-  const thighLBone = getCharBone('Thigh.L', 'ThighL');
-  const shinLBone = getCharBone('Shin.L', 'ShinL');
-  const footLBone = getCharBone('Foot.L', 'FootL');
-  const thighRBone = getCharBone('Thigh.R', 'ThighR');
-  const shinRBone = getCharBone('Shin.R', 'ShinR');
-  const footRBone = getCharBone('Foot.R', 'FootR');
-  const upperArmLBone = getCharBone('UpperArm.L', 'UpperArmL');
-  const forearmLBone = getCharBone('Forearm.L', 'ForearmL');
-  const handLBone = getCharBone('Hand.L', 'HandL');
-  const upperArmRBone = getCharBone('UpperArm.R', 'UpperArmR');
-  const forearmRBone = getCharBone('Forearm.R', 'ForearmR');
-  const handRBone = getCharBone('Hand.R', 'HandR');
-
-  const canSolveStandingIk = Boolean(
+  const canSolveBikeFitIk = Boolean(
     pelvisBone &&
       thighLBone &&
       shinLBone &&
@@ -716,7 +755,7 @@ export function buildModularGlbRig(
   );
 
   // Capture exact animated rest transforms for constant-track bones so procedural overlays
-  // & standing climb IK NEVER accumulate or drift across frames!
+  // & continuous bike-fit IK (cleat-on-pedal + flush-on-saddle + standing climb) NEVER drift across frames!
   const baseSpineUpperQuat = spineUpperBone ? (spineUpperBone as THREE.Bone).quaternion.clone() : null;
   const baseHeadQuat = headBone ? (headBone as THREE.Bone).quaternion.clone() : null;
   const basePelvisPos = pelvisBone ? (pelvisBone as THREE.Bone).position.clone() : null;
@@ -757,7 +796,7 @@ export function buildModularGlbRig(
   let smoothSway = 0;
   let lean = 0;
   let elapsed = 0;
-  let stoodLastFrame = false;
+  let ikAppliedLastFrame = false;
 
   const update = (params: {
     dtSec: number;
@@ -774,7 +813,7 @@ export function buildModularGlbRig(
     elapsed += dtSec;
 
     // 0. Restore Pelvis, Arm & pre-IK Leg poses before mixer evaluation so constant tracks never drift
-    if (stoodLastFrame) {
+    if (ikAppliedLastFrame) {
       if (pelvisBone && basePelvisPos && basePelvisQuat) {
         (pelvisBone as THREE.Bone).position.copy(basePelvisPos);
         (pelvisBone as THREE.Bone).quaternion.copy(basePelvisQuat);
@@ -789,7 +828,7 @@ export function buildModularGlbRig(
         const q = preIkLegQuats[i];
         if (b && q) b.quaternion.copy(q);
       }
-      stoodLastFrame = false;
+      ikAppliedLastFrame = false;
     }
 
     // 1. Advance Crank/Legs phase strictly from Cadence RPM (stops naturally when coasting!)
@@ -825,7 +864,7 @@ export function buildModularGlbRig(
 
     // Non-accumulating subtle breathing, TT tuck & natural look-into-corner head tracking
     const ttTuckRad = isTT ? 0.16 * (1 - standingBlend) : 0;
-    const uprightPitchRad = 0.15 * standingBlend;
+    const uprightPitchRad = 0.14 * standingBlend;
     if (spineUpperBone && baseSpineUpperQuat) {
       const sp = spineUpperBone as THREE.Bone;
       const effort = Math.min(2, powerW / Math.max(1, ftp));
@@ -844,9 +883,12 @@ export function buildModularGlbRig(
       hd.quaternion.copy(baseHeadQuat).multiply(_yawQuat).multiply(_pitchQuat);
     }
 
-    // 4. Pedal-Locked & Hood-Locked Standing Climb IK (lifts ONLY Pelvis forward/up over BB,
-    //    never charRoot, so shoes stay 100% glued to pedals and hands stay glued to brake hoods!)
-    if (standingBlend > 0.002 && canSolveStandingIk && pelvisBone && pelvisBone.parent) {
+    // 4. Continuous Pro Bike-Fit IK (BOTH Seated & Standing!):
+    //    - Positions Pelvis cleanly ON TOP of the calibrated 0.932m saddle (+0.048m up, +0.018m fwd) when seated
+    //      and lifts smoothly up & forward over the bottom bracket when standing out of the saddle!
+    //    - Locks the BALL OF THE FOOT / FOREFOOT CLEAT (not the heel!) strictly onto Pedal.L & Pedal.R at all 360°!
+    //    - Keeps both hands cleanly locked onto the handlebar brake hoods!
+    if (canSolveBikeFitIk && pelvisBone && pelvisBone.parent) {
       for (let i = 0; i < legBones.length; i++) {
         const b = legBones[i];
         const q = preIkLegQuats[i];
@@ -855,12 +897,7 @@ export function buildModularGlbRig(
       swayGroup.updateWorldMatrix(true, true);
       swayGroup.getWorldQuaternion(_swayWorldQ);
 
-      // Capture exact seated pedal & hood world targets for this crank angle
-      _standTargetFootL.setFromMatrixPosition(footLBone!.matrixWorld);
-      footLBone!.getWorldQuaternion(_standQuatFootL);
-      _standTargetFootR.setFromMatrixPosition(footRBone!.matrixWorld);
-      footRBone!.getWorldQuaternion(_standQuatFootR);
-
+      // Capture exact handlebar hood targets from seated animation before raising Pelvis
       const solveArms = Boolean(
         upperArmLBone && forearmLBone && handLBone && upperArmRBone && forearmRBone && handRBone,
       );
@@ -871,7 +908,44 @@ export function buildModularGlbRig(
         handRBone!.getWorldQuaternion(_standQuatHandR);
       }
 
-      // Compute desired Pelvis lift & forward shift strictly in bike-local (swayGroup) coordinates
+      // Compute exact ankle targets so the FOREFOOT CLEAT (ball of foot) rests flush on top of Pedal.L & Pedal.R
+      if (hasCleatCalibration && pedalLBone && pedalRBone) {
+        _standAxisW.copy(_axisX).applyQuaternion(_swayWorldQ).normalize();
+
+        // Realistic clipless cycling ankling (slight +6°..+10° toe-dip — forefoot presses cleanly into pedal!)
+        const pitchL = 0.11 + 0.06 * Math.sin(crankAngle + Math.PI + 0.35);
+        const pitchR = 0.11 + 0.06 * Math.sin(crankAngle + 0.35);
+
+        // World orientation of Foot.L / Foot.R = swayWorldQ * anklePitch * restFootQuat
+        _footAnkleQ.setFromAxisAngle(_axisX, pitchL);
+        _standQuatFootL.copy(_swayWorldQ).multiply(_footAnkleQ).multiply(restFootLQuat);
+        _cleatOffW.copy(cleatLocalL).applyQuaternion(_standQuatFootL);
+        _standTargetFootL.setFromMatrixPosition(pedalLBone.matrixWorld);
+        _standTargetFootL.addScaledVector(
+          _standPoleW.set(0, 0.010, 0).applyQuaternion(_swayWorldQ),
+          1,
+        );
+        _standTargetFootL.sub(_cleatOffW);
+
+        _footAnkleQ.setFromAxisAngle(_axisX, pitchR);
+        _standQuatFootR.copy(_swayWorldQ).multiply(_footAnkleQ).multiply(restFootRQuat);
+        _cleatOffW.copy(cleatLocalR).applyQuaternion(_standQuatFootR);
+        _standTargetFootR.setFromMatrixPosition(pedalRBone.matrixWorld);
+        _standTargetFootR.addScaledVector(
+          _standPoleW.set(0, 0.010, 0).applyQuaternion(_swayWorldQ),
+          1,
+        );
+        _standTargetFootR.sub(_cleatOffW);
+      } else {
+        _standTargetFootL.setFromMatrixPosition(footLBone!.matrixWorld);
+        footLBone!.getWorldQuaternion(_standQuatFootL);
+        _standTargetFootR.setFromMatrixPosition(footRBone!.matrixWorld);
+        footRBone!.getWorldQuaternion(_standQuatFootR);
+      }
+
+      // Compute calibrated Pelvis position in bike-local (swayGroup) coordinates:
+      // Seated baseline (+0.048m Y, +0.018m Z) lifts bibshorts flush onto saddle top (0.932m);
+      // Standing climb adds forward shift over BB (+0.135m Z) & vertical lift off saddle (+0.045m Y + cadence bob)
       _standPelLocal.setFromMatrixPosition((pelvisBone as THREE.Bone).matrixWorld);
       swayGroup.worldToLocal(_standPelLocal);
       _standFootLLocal.copy(_standTargetFootL);
@@ -881,10 +955,12 @@ export function buildModularGlbRig(
 
       _standPelLocal.x += -smoothSway * 0.12 * standingBlend;
       _standPelLocal.y +=
-        standingBlend * 0.048 + Math.abs(Math.sin(crankAngle)) * standingBlend * 0.015;
-      _standPelLocal.z += standingBlend * 0.165;
+        0.048 +
+        standingBlend * 0.044 +
+        Math.abs(Math.sin(crankAngle)) * standingBlend * 0.014;
+      _standPelLocal.z += 0.018 + standingBlend * 0.135;
 
-      // Dynamically clamp vertical hip height so neither leg can ever hyperextend off the bottom pedal!
+      // Dynamically clamp vertical hip height so neither leg ever hyperextends off the bottom pedal cleat!
       const dxL = _standPelLocal.x + hipHalfWidthX - _standFootLLocal.x;
       const dzL = _standPelLocal.z + hipLocalOffsetZ - _standFootLLocal.z;
       const maxHipYL =
@@ -902,23 +978,25 @@ export function buildModularGlbRig(
       const clampedHipY = Math.min(maxHipYL, maxHipYR);
       if (_standPelLocal.y > clampedHipY) _standPelLocal.y = clampedHipY;
 
-      // Apply clamped standing Pelvis position + upright torso pitch
+      // Apply calibrated Pelvis position + upright standing torso pitch
       swayGroup.localToWorld(_standPelLocal);
       (pelvisBone as THREE.Bone).position.copy(pelvisBone.parent.worldToLocal(_standPelLocal));
 
-      _standAxisW.copy(_axisX).applyQuaternion(_swayWorldQ).normalize();
-      _standUprightQ.setFromAxisAngle(_standAxisW, -uprightPitchRad);
-      (pelvisBone as THREE.Bone).getWorldQuaternion(_standPelWorldQ);
-      pelvisBone.parent.getWorldQuaternion(_standPelParentQ);
-      (pelvisBone as THREE.Bone).quaternion
-        .copy(_standPelParentQ)
-        .invert()
-        .multiply(_standUprightQ)
-        .multiply(_standPelWorldQ);
+      if (uprightPitchRad > 0.001) {
+        _standAxisW.copy(_axisX).applyQuaternion(_swayWorldQ).normalize();
+        _standUprightQ.setFromAxisAngle(_standAxisW, -uprightPitchRad);
+        (pelvisBone as THREE.Bone).getWorldQuaternion(_standPelWorldQ);
+        pelvisBone.parent.getWorldQuaternion(_standPelParentQ);
+        (pelvisBone as THREE.Bone).quaternion
+          .copy(_standPelParentQ)
+          .invert()
+          .multiply(_standUprightQ)
+          .multiply(_standPelWorldQ);
+      }
 
       swayGroup.updateWorldMatrix(true, true);
 
-      // Lock both feet onto exact pedal targets
+      // Lock both feet (forefoot cleats!) onto Pedal.L & Pedal.R
       _standPoleW.copy(_poleKneeLLocal).applyQuaternion(_swayWorldQ);
       solveTwoBoneIK(thighLBone!, shinLBone!, footLBone!, _standTargetFootL, _standPoleW, _standQuatFootL);
       _standPoleW.copy(_poleKneeRLocal).applyQuaternion(_swayWorldQ);
@@ -946,12 +1024,23 @@ export function buildModularGlbRig(
         );
       }
 
-      stoodLastFrame = true;
+      ikAppliedLastFrame = true;
     }
 
     moveHeadAccessories(crankAngle, speedKmh);
     headLight.intensity = isNight ? 24 : 0;
   };
+
+  // Run one initial pose evaluation so even static thumbnails/idle renders start with cleat-on-pedal & flush-on-saddle!
+  update({
+    dtSec: 0,
+    cadenceRpm: 0,
+    speedKmh: 0,
+    powerW: 0,
+    ftp: 220,
+    gradePct: 0,
+    isNight: false,
+  });
 
   const setColors = (jerseyHex: string, bikeHex: string) => {
     applyJerseyColor(jerseyHex);

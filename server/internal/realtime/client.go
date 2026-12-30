@@ -114,6 +114,7 @@ func (c *Client) ApplyTelemetry(m ClientMsg) {
 	c.snap.Draft = clamp(m.Draft, 0, 0.45)
 	c.snap.Lat = m.Lat
 	c.snap.Lon = m.Lon
+	c.snap.EleM = m.EleM
 	c.snap.Heading = m.Heading
 	c.lastSeen = time.Now()
 }

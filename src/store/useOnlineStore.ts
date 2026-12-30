@@ -185,7 +185,7 @@ interface OnlineState {
   joinWorldRoom: (routeId: string, profile: RiderProfile, sensorSource: 'ble_hardware' | 'virtual_simulator') => Promise<void>;
   leaveRealtimeRoom: () => void;
   sendLiveTelemetry: (payload: {
-    d: number; v: number; w: number; wkg: number; rpm: number; g: number; lane: number; draft: number; lat?: number; lon?: number; hdg?: number;
+    d: number; v: number; w: number; wkg: number; rpm: number; g: number; lane: number; draft: number; lat?: number; lon?: number; ele?: number; hdg?: number;
   }) => void;
   sendRideOn: (targetUid: string) => void;
   sendQuickEmote: (code: 'wave' | 'fire' | 'climb' | 'draft') => void;

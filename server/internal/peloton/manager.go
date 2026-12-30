@@ -46,6 +46,10 @@ type BotSnapshot struct {
 	Bike     string            `json:"bike"`
 	Draft    float64           `json:"draft"`
 	TierID   string            `json:"tierId"`
+	Lat      float64           `json:"lat,omitempty"`
+	Lon      float64           `json:"lon,omitempty"`
+	EleM     float64           `json:"ele,omitempty"`
+	Heading  float64           `json:"hdg,omitempty"`
 }
 
 // PelotonTierInfo is returned by GET /api/v1/pelotons & join responses.

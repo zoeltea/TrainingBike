@@ -1,7 +1,14 @@
 import * as THREE from 'three';
 import type { Road3DVisual } from './routeTo3dSpline';
 
-export function addTeaGarden(road: Pick<Road3DVisual, 'group' | 'totalDistanceM'>, banks: THREE.BufferGeometry, step: number, columns: number, split: number) {
+export function addTeaGarden(
+  road: Pick<Road3DVisual, 'group' | 'totalDistanceM'>,
+  banks: THREE.BufferGeometry,
+  step: number,
+  columns: number,
+  split: number,
+  isClearOfRoad?: (x: number, z: number, minClearanceM: number) => boolean,
+) {
   const length = Math.min(1000, road.totalDistanceM);
   const leaves = new THREE.DodecahedronGeometry(1, 0);
   const blade = new THREE.ConeGeometry(0.035, 1, 3);
@@ -44,22 +51,30 @@ export function addTeaGarden(road: Pick<Road3DVisual, 'group' | 'totalDistanceM'
         const column = side < 0 ? split - 3 : split + 2;
         const fraction = (0.16 + row * 0.24 + random() * 0.015) * (side < 0 ? 16.5 / 10.8 : 1);
         const yaw = place(column, side < 0 ? 1 - fraction : fraction, meter, 0.04);
+        const sY = 0.68 + random() * 0.28;
+        const tintL = 0.16 + random() * 0.085;
+        if (isClearOfRoad && !isClearOfRoad(pose.position.x, pose.position.z, 4.9)) continue;
         pose.rotation.set(0, yaw, side * 0.29);
-        pose.scale.set(1.14, 0.68 + random() * 0.28, 1.15);
+        pose.scale.set(1.14, sY, 1.15);
         pose.updateMatrix();
         bushes.setMatrixAt(shrubCount, pose.matrix);
-        bushes.setColorAt(shrubCount++, tint.setHSL(0.205 + row * 0.009, 0.48, 0.16 + random() * 0.085));
+        bushes.setColorAt(shrubCount++, tint.setHSL(0.205 + row * 0.009, 0.48, tintL));
       }
       for (let i = 0; i < 16; i++) {
         const fraction = 0.07 + random() * 0.52;
         const height = 0.1 + random() * 0.25;
         const distance = meter + random() * (Math.min(length, meter + 1) - meter);
         const yaw = place(side < 0 ? split - 2 : split, side < 0 ? 1 - fraction : fraction, distance, height * 0.36);
-        pose.rotation.set(random() - 0.5, yaw, random() - 0.5);
+        const r1 = random() - 0.5;
+        const r2 = random() - 0.5;
+        const hCol = 0.18 + random() * 0.06;
+        const lCol = 0.19 + random() * 0.14;
+        if (isClearOfRoad && !isClearOfRoad(pose.position.x, pose.position.z, 4.6)) continue;
+        pose.rotation.set(r1, yaw, r2);
         pose.scale.set(1, height, 1);
         pose.updateMatrix();
         grass.setMatrixAt(bladeCount, pose.matrix);
-        grass.setColorAt(bladeCount++, tint.setHSL(0.18 + random() * 0.06, 0.5, 0.19 + random() * 0.14));
+        grass.setColorAt(bladeCount++, tint.setHSL(hCol, 0.5, lCol));
       }
     }
   }

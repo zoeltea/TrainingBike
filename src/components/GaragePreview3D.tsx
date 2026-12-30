@@ -17,6 +17,7 @@ export function GaragePreview3D({ profile }: { profile: RiderProfile }) {
   const switchView = useRef<(index: number) => void>(() => {});
   const [mode, setMode] = useState(0);
   const [view, setView] = useState(0);
+  const [rigReady, setRigReady] = useState(false);
   const motion = useRef(mode);
 
   useEffect(() => {
@@ -174,10 +175,20 @@ export function GaragePreview3D({ profile }: { profile: RiderProfile }) {
   // Only rebuild the studio rig when visual appearance actually changes
   const visualKey = `${profile.jerseyColor ?? ''}|${profile.bikeColor ?? ''}|${packAppearance(profile).join(',')}`;
   useEffect(() => {
+    let cancelled = false;
     const rig = createCyclistRig3D(profile.jerseyColor, profile.bikeColor, profile, false, true, true);
     rider.current = rig;
     scene.current?.add(rig.root);
+    if (rig.isReady()) {
+      setRigReady(true);
+    } else {
+      setRigReady(false);
+      void rig.ready.then(() => {
+        if (!cancelled) setRigReady(true);
+      });
+    }
     return () => {
+      cancelled = true;
       rig.root.removeFromParent();
       rig.dispose();
       rider.current = null;
@@ -194,6 +205,17 @@ export function GaragePreview3D({ profile }: { profile: RiderProfile }) {
           className="block w-full h-[340px] lg:h-[430px] touch-none cursor-grab active:cursor-grabbing"
           style={{ background: 'radial-gradient(ellipse at 50% 48%, #3c444f, #1d2229 60%, #101318)' }}
         />
+        <div
+          aria-hidden={rigReady}
+          className={`pointer-events-none absolute inset-0 z-10 flex flex-col items-center justify-center gap-2 bg-[#12151a]/95 transition-opacity duration-200 ${
+            rigReady ? 'opacity-0' : 'opacity-100'
+          }`}
+        >
+          <div className="w-6 h-6 border-2 border-[#f05423] border-t-transparent rounded-full animate-spin" />
+          <div className="text-[10px] font-mono uppercase tracking-[0.16em] text-zinc-400">
+            Memuat model 3D…
+          </div>
+        </div>
         <div className="pointer-events-none absolute top-3 left-3 px-2.5 py-1 rounded-md bg-black/55 border border-white/10 text-[10px] font-mono uppercase tracking-wider text-zinc-300">
           Drag 360° · Scroll Zoom
         </div>

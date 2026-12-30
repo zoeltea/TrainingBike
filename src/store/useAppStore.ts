@@ -20,6 +20,7 @@ import type {
   Workout,
 } from '../types/cycling';
 import { DEFAULT_RIDER_PROFILE, db, initializeOfflineDatabase } from '../db/database';
+import { PRESET_ROUTES } from '../core/routes/presets';
 import {
   buildStravaAuthorizeUrl,
   exchangeStravaCode,
@@ -85,8 +86,10 @@ import {
 } from '../core/workout/engine';
 import {
   appendJunctionToFreeRideRoute,
+  autoContinueFreeRideRoute,
   createOfflineFreeRideRoute,
   performUTurnOnRoute,
+  rerouteAtFreeRideJunction,
   spliceOnlineDestinationOntoRoute,
   type FreeRideSessionMeta,
 } from '../core/routes/openMapGraph';
@@ -102,6 +105,7 @@ import {
 import type { BandungRegion } from '../core/routes/bandungNetworkData';
 
 import {draftMultiplier, withGarage} from '../core/garage/catalog';
+import { backgroundTicker, computeElapsedWholeSeconds } from '../core/backgroundTicker';
 export type AppTab = 'garage' | 'ride' | 'online' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
 
 const EMPTY_TELEMETRY: LiveTelemetry = {
@@ -120,10 +124,26 @@ const EMPTY_TELEMETRY: LiveTelemetry = {
   elapsedSec: 0,
 };
 
-let tickTimer: ReturnType<typeof setInterval> | null = null;
+const RIDE_TICK_CHANNEL = 'ride-simulation-1hz';
+let rideLastTickAtMs = 0;
+let releaseRideKeepAlive: (() => void) | null = null;
+let rideVisibilityCleanup: (() => void) | null = null;
 let powerWindowBuffer: number[] = [];
 let lastCueKey = '';
 let sensorUnsubscribe: (() => void) | null = null;
+
+function stopRideBackgroundLoops() {
+  backgroundTicker.stop(RIDE_TICK_CHANNEL);
+  rideLastTickAtMs = 0;
+  if (rideVisibilityCleanup) {
+    rideVisibilityCleanup();
+    rideVisibilityCleanup = null;
+  }
+  if (releaseRideKeepAlive) {
+    releaseRideKeepAlive();
+    releaseRideKeepAlive = null;
+  }
+}
 let pendingSpawnOverride: {
   distanceM: number;
   initialSpeedKmh: number;
@@ -257,7 +277,11 @@ interface AppState {
   setSelectedWorkoutId: (id: string) => void;
   setSelectedRouteId: (id: string) => void;
   startFreeRideFromNode: (startNodeId: string, destNodeId?: string) => void;
-  chooseFreeRideJunction: (toNodeId: string) => void;
+  chooseFreeRideJunction: (
+    toNodeId: string,
+    junctionNodeId?: string,
+    junctionDistanceM?: number,
+  ) => void;
   triggerUTurn: () => void;
   rerouteOnlinePin: (lat: number, lon: number, label?: string) => Promise<void>;
   setPowerSmoothing: (smoothing: PowerSmoothing) => void;
@@ -306,7 +330,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   cockpitView: '3d',
   cameraMode: 'chase',
   selectedWorkoutId: 'preset-sweetspot-2x15',
-  selectedRouteId: 'preset-rshs-lembang',
+  selectedRouteId: '',
   freeRideRoute: null,
   freeRideMeta: null,
   intensityBiasPct: 100,
@@ -342,8 +366,7 @@ export const useAppStore = create<AppState>((set, get) => ({
       cockpitView: profile.cockpitView ?? '3d',
       powerSmoothing: profile.defaultSmoothing,
       selectedWorkoutId: workouts[0]?.id ?? 'preset-sweetspot-2x15',
-      selectedRouteId:
-        routes.find((r) => r.id === 'preset-rshs-lembang')?.id ?? routes[0]?.id ?? 'preset-rshs-lembang',
+      selectedRouteId: routes[0]?.id ?? '',
       freeRideRoute: initialFreeRide.route,
       freeRideMeta: initialFreeRide.meta,
     });
@@ -494,6 +517,11 @@ export const useAppStore = create<AppState>((set, get) => ({
   launchOnlineRide: ({ route, routeId, startDistanceM = 0, initialSpeedKmh = 0, speedMatchAssistSec = 0, autoStart = true }) => {
     if (route && route.id && route.points?.length) {
       get().registerEphemeralRoute(route);
+    } else if (routeId && !get().routes.some((r) => r.id === routeId)) {
+      const internalPelotonRoute = PRESET_ROUTES.find((r) => r.id === routeId);
+      if (internalPelotonRoute) {
+        get().registerEphemeralRoute(internalPelotonRoute);
+      }
     }
     const targetRouteId = route?.id || routeId || get().selectedRouteId;
     pendingSpawnOverride = {
@@ -1226,17 +1254,50 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? { telemetry: { ...get().telemetry, distanceM: 0, elevationM: startElev } }
         : {}),
     });
+    const stNow = get();
+    const rsInit = getRouteStateAtDistance(fr.route, stNow.rideStatus === 'idle' ? 0 : stNow.telemetry.distanceM);
+    if (online.sessionMode === 'online' && online.wsState === 'connected' && rsInit.lat !== undefined && rsInit.lon !== undefined) {
+      online.sendLiveTelemetry({
+        d: Number((stNow.rideStatus === 'idle' ? 0 : stNow.telemetry.distanceM).toFixed(1)),
+        v: 0,
+        w: 0,
+        wkg: 0,
+        rpm: 0,
+        g: Number(rsInit.gradePct.toFixed(1)),
+        lane: 1.12,
+        draft: 0,
+        lat: rsInit.lat,
+        lon: rsInit.lon,
+        ele: Number(rsInit.elevationM.toFixed(1)),
+        hdg: rsInit.headingDeg ?? 0,
+      });
+    }
     get().showToast(`Free Ride Open Map: ${fr.route.name}`, 'success');
   },
 
-  chooseFreeRideJunction: (toNodeId) => {
+  chooseFreeRideJunction: (toNodeId, junctionNodeId, junctionDistanceM) => {
     const s = get();
-    if (!s.freeRideRoute || !s.freeRideMeta?.currentEndNodeId) return;
-    const extended = appendJunctionToFreeRideRoute(
-      s.freeRideRoute,
-      s.freeRideMeta.currentEndNodeId,
-      toNodeId,
-    );
+    if (!s.freeRideRoute || !s.freeRideMeta) return;
+    const extended =
+      junctionNodeId !== undefined && junctionDistanceM !== undefined
+        ? rerouteAtFreeRideJunction(
+            s.freeRideRoute,
+            s.freeRideMeta,
+            junctionNodeId,
+            junctionDistanceM,
+            toNodeId,
+            s.telemetry.distanceM,
+          )
+        : s.freeRideMeta.currentEndNodeId
+          ? appendJunctionToFreeRideRoute(
+              s.freeRideRoute,
+              s.freeRideMeta.currentEndNodeId,
+              toNodeId,
+              s.freeRideMeta.prevNodeId,
+              s.freeRideMeta.pathNodes,
+            )
+          : null;
+    if (!extended) return;
     set({
       freeRideRoute: extended.route,
       freeRideMeta: extended.meta,
@@ -1251,11 +1312,15 @@ export const useAppStore = create<AppState>((set, get) => ({
         ? s.freeRideRoute
         : s.routes.find((r) => r.id === s.selectedRouteId) ?? s.routes[0];
     if (!baseRoute) return;
-    const reversed = performUTurnOnRoute(baseRoute, s.telemetry.distanceM);
+    const reversed = performUTurnOnRoute(
+      baseRoute,
+      s.telemetry.distanceM,
+      s.rideMode === 'freeride' ? s.freeRideMeta : null,
+    );
     set({
       rideMode: s.rideMode === 'erg' ? 'erg' : 'freeride',
       freeRideRoute: reversed,
-      freeRideMeta: {
+      freeRideMeta: reversed._uturnMeta ?? {
         currentEndNodeId: null,
         prevNodeId: null,
         activeSegmentName: 'U-Turn Return',
@@ -1339,13 +1404,13 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   startRide: () => {
-    if (tickTimer) {
-      clearInterval(tickTimer);
-      tickTimer = null;
-    }
+    stopRideBackgroundLoops();
 
     const state = get();
-    const selectedRoute = state.routes.find((r) => r.id === state.selectedRouteId);
+    const selectedRoute =
+      state.rideMode === 'freeride' && state.freeRideRoute
+        ? state.freeRideRoute
+        : state.routes.find((r) => r.id === state.selectedRouteId) ?? state.routes[0];
     const spawn = pendingSpawnOverride;
     pendingSpawnOverride = null;
     const startDistM = spawn?.distanceM ?? 0;
@@ -1359,6 +1424,9 @@ export const useAppStore = create<AppState>((set, get) => ({
     powerWindowBuffer = [];
     lastCueKey = '';
 
+    // Hold Web Lock + optional Screen Wake Lock so Chrome/Edge/Electron never freeze an active ride while minimized
+    releaseRideKeepAlive = backgroundTicker.acquireRideKeepAlive();
+
     // Automatically join public world room when starting a normal SIM/FreeRide ride while online
     const onlineStart = useOnlineStore.getState();
     const targetRoomRouteId =
@@ -1371,9 +1439,12 @@ export const useAppStore = create<AppState>((set, get) => ({
       );
     }
 
+    const rideStartNow = Date.now();
+    rideLastTickAtMs = rideStartNow;
+
     set({
       rideStatus: 'running',
-      startedAt: Date.now(),
+      startedAt: rideStartNow,
       workoutElapsedSec: 0,
       recordedPoints: [],
       lastSavedActivityId: null,
@@ -1387,53 +1458,28 @@ export const useAppStore = create<AppState>((set, get) => ({
       },
     });
 
-    const runTick = () => {
+    const runTick = (forceSingleStep = false) => {
       const s = get();
       if (s.rideStatus !== 'running') return;
 
-      const merged = sensorManager.getSnapshot().merged;
       const now = Date.now();
+      let steps = 1;
+      if (forceSingleStep) {
+        rideLastTickAtMs = now;
+      } else {
+        const elapsed = computeElapsedWholeSeconds(rideLastTickAtMs, now, 600);
+        if (elapsed.steps <= 0) return;
+        steps = elapsed.steps;
+        rideLastTickAtMs = elapsed.nextAnchorMs;
+      }
+
+      const merged = sensorManager.getSnapshot().merged;
       const powerW = Math.max(0, Math.round(merged.powerW));
       const cadenceRpm = Math.max(0, Math.round(merged.cadenceRpm));
       const heartRateBpm = Math.max(0, Math.round(merged.heartRateBpm));
 
-      powerWindowBuffer.push(powerW);
-      if (powerWindowBuffer.length > 10) powerWindowBuffer.shift();
-
-      const power3sW = computeRollingAverage(powerWindowBuffer, 3);
-      const power10sW = computeRollingAverage(powerWindowBuffer, 10);
-
-      const nextElapsedSec = s.telemetry.elapsedSec + 1;
-      let nextWorkoutElapsedSec = s.workoutElapsedSec;
-      let targetPowerW = 0;
-      let gradePct = 0;
-      let elevationM = s.telemetry.elevationM;
-      let elevationGainM = s.telemetry.elevationGainM;
-      let lat: number | undefined;
-      let lon: number | undefined;
-      let headingDeg = 0;
-
-      const activeVisualRoute =
-        s.rideMode === 'freeride' && s.freeRideRoute
-          ? s.freeRideRoute
-          : s.routes.find((r) => r.id === s.selectedRouteId) ?? s.routes[0];
-
-      if (activeVisualRoute) {
-        const rs = getRouteStateAtDistance(activeVisualRoute, s.telemetry.distanceM);
-        gradePct = s.rideMode === 'resistance' ? 0 : rs.gradePct;
-        lat = rs.lat;
-        lon = rs.lon;
-        headingDeg = rs.headingDeg ?? 0;
-        const prevElev = s.telemetry.elevationM;
-        elevationM = rs.elevationM;
-        if (elevationM > prevElev && s.telemetry.elapsedSec > 0) {
-          elevationGainM += elevationM - prevElev;
-        }
-      }
-
-      // Compute synchronized wind & peloton drafting aerodynamics (offline or online)
       const onlineSt = useOnlineStore.getState();
-      onlineSt.tickOfflineWind(nextElapsedSec);
+      const sensorSourceNow = resolvePowerSensorSource(s.devices, s.assignments);
       const draftCandidates =
         onlineSt.sessionMode === 'online' && onlineSt.wsState === 'connected'
           ? [
@@ -1453,39 +1499,98 @@ export const useAppStore = create<AppState>((set, get) => ({
                 })),
             ]
           : [];
-      const aero = evaluateAeroState({
-        speedKmh: s.telemetry.speedKmh,
-        cda: s.profile.cda,
-        riderWeightKg: s.profile.weightKg,
-        bikeWeightKg: s.profile.bikeWeightKg,
-        headingDeg,
-        wind: onlineSt.wind,
-        playerDistanceM: s.telemetry.distanceM,
-        playerLaneM: 1.12,
-        candidates: draftCandidates,
-        route: activeVisualRoute,
-        draftMultiplier: draftMultiplier(s.profile.bikeSetup?.bikeType),
-        prevDraftFactor: onlineSt.liveAero.draftFactor,
-        dtSec: 1,
-      });
-      onlineSt.setLiveAero(aero);
 
-      // Determine active trainer control
-      if (s.rideMode === 'erg') {
-        const workout = s.workouts.find((w) => w.id === s.selectedWorkoutId);
-        if (workout) {
-          const segments = flattenWorkoutBlocks(workout.blocks);
+      const activeWorkout =
+        s.rideMode === 'erg' ? s.workouts.find((w) => w.id === s.selectedWorkoutId) : undefined;
+      const workoutSegments = activeWorkout ? flattenWorkoutBlocks(activeWorkout.blocks) : null;
+
+      let curElapsedSec = s.telemetry.elapsedSec;
+      let curWorkoutElapsedSec = s.workoutElapsedSec;
+      let curSpeedKmh = s.telemetry.speedKmh;
+      let curDistanceM = s.telemetry.distanceM;
+      let curElevationM = s.telemetry.elevationM;
+      let curElevationGainM = s.telemetry.elevationGainM;
+      let curGradePct = s.telemetry.gradePct;
+      let curTargetPowerW = s.telemetry.targetPowerW;
+      let curLat: number | undefined;
+      let curLon: number | undefined;
+      let curHeadingDeg = 0;
+      let curFreeRideRoute = s.freeRideRoute;
+      let curFreeRideMeta = s.freeRideMeta;
+      let power3sW = s.telemetry.power3sW;
+      let power10sW = s.telemetry.power10sW;
+      let curAero: ReturnType<typeof evaluateAeroState> | null = null;
+      let prevDraftFactor = onlineSt.liveAero.draftFactor;
+      let lastErgCommand: { kind: 'erg'; watts: number } | { kind: 'sim_flat' } | null = null;
+      const newPoints: TelemetryPoint[] = [];
+
+      for (let stepIdx = 0; stepIdx < steps; stepIdx++) {
+        const isFinalStep = stepIdx === steps - 1;
+        const stepTs = now - (steps - 1 - stepIdx) * 1000;
+
+        powerWindowBuffer.push(powerW);
+        if (powerWindowBuffer.length > 10) powerWindowBuffer.shift();
+        power3sW = computeRollingAverage(powerWindowBuffer, 3);
+        power10sW = computeRollingAverage(powerWindowBuffer, 10);
+
+        const prevElapsedSec = curElapsedSec;
+        curElapsedSec += 1;
+        curTargetPowerW = 0;
+        curGradePct = 0;
+        curLat = undefined;
+        curLon = undefined;
+        curHeadingDeg = 0;
+
+        const activeVisualRoute =
+          s.rideMode === 'freeride' && curFreeRideRoute
+            ? curFreeRideRoute
+            : s.routes.find((r) => r.id === s.selectedRouteId) ?? s.routes[0];
+
+        if (activeVisualRoute) {
+          const rs = getRouteStateAtDistance(activeVisualRoute, curDistanceM);
+          curGradePct = s.rideMode === 'resistance' ? 0 : rs.gradePct;
+          curLat = rs.lat;
+          curLon = rs.lon;
+          curHeadingDeg = rs.headingDeg ?? 0;
+          const prevElev = curElevationM;
+          curElevationM = rs.elevationM;
+          if (curElevationM > prevElev && prevElapsedSec > 0) {
+            curElevationGainM += curElevationM - prevElev;
+          }
+        }
+
+        // Compute synchronized wind & peloton drafting aerodynamics (offline or online)
+        onlineSt.tickOfflineWind(curElapsedSec);
+        const liveWind = useOnlineStore.getState().wind;
+        curAero = evaluateAeroState({
+          speedKmh: curSpeedKmh,
+          cda: s.profile.cda,
+          riderWeightKg: s.profile.weightKg,
+          bikeWeightKg: s.profile.bikeWeightKg,
+          headingDeg: curHeadingDeg,
+          wind: liveWind,
+          playerDistanceM: curDistanceM,
+          playerLaneM: 1.12,
+          candidates: draftCandidates,
+          route: activeVisualRoute,
+          draftMultiplier: draftMultiplier(s.profile.bikeSetup?.bikeType),
+          prevDraftFactor,
+          dtSec: 1,
+        });
+        prevDraftFactor = curAero.draftFactor;
+
+        // Advance ERG workout timeline (emit audio cues only on latest wall-clock step)
+        if (s.rideMode === 'erg' && activeWorkout && workoutSegments) {
           const snap = evaluateWorkoutAtTime(
-            segments,
-            s.workoutElapsedSec,
+            workoutSegments,
+            curWorkoutElapsedSec,
             s.profile.ftp,
             s.intensityBiasPct,
           );
-          targetPowerW = snap.targetPowerW;
+          curTargetPowerW = snap.targetPowerW;
 
           if (!snap.completed) {
-            // Audio countdown cues (3-2-1-GO)
-            if (s.profile.audioCuesEnabled && snap.currentSegment) {
+            if (isFinalStep && s.profile.audioCuesEnabled && snap.currentSegment) {
               const rem = Math.round(snap.segmentRemainingSec);
               const cueId = `${snap.currentSegment.id}:${rem}`;
               if (cueId !== lastCueKey) {
@@ -1499,149 +1604,195 @@ export const useAppStore = create<AppState>((set, get) => ({
               }
             }
 
-            if (snap.isFreeRide) {
-              void sensorManager.sendSimParameters({ gradePct: 0, crr: s.profile.crr });
-            } else {
-              void sensorManager.sendErgTargetPower(targetPowerW, {
-                powerMatchEnabled: s.profile.powerMatchEnabled,
-              });
-            }
-            nextWorkoutElapsedSec = s.workoutElapsedSec + 1;
+            lastErgCommand = snap.isFreeRide
+              ? { kind: 'sim_flat' }
+              : { kind: 'erg', watts: curTargetPowerW };
+            curWorkoutElapsedSec += 1;
           } else {
-            const finishCueId = `finish:${workout.id}`;
-            if (s.profile.audioCuesEnabled && lastCueKey !== finishCueId) {
-              lastCueKey = finishCueId;
-              playIntervalCue('finish');
+            if (isFinalStep) {
+              const finishCueId = `finish:${activeWorkout.id}`;
+              if (s.profile.audioCuesEnabled && lastCueKey !== finishCueId) {
+                lastCueKey = finishCueId;
+                playIntervalCue('finish');
+              }
             }
-            void sensorManager.sendSimParameters({ gradePct: 0, crr: s.profile.crr });
+            lastErgCommand = { kind: 'sim_flat' };
           }
         }
+
+        // Compute virtual speed from cycling physics (with live headwind/tailwind + peloton draft!)
+        curSpeedKmh = stepVirtualSpeedKmh(
+          curSpeedKmh,
+          {
+            powerW,
+            gradePct: s.rideMode === 'sim' || s.rideMode === 'freeride' ? curGradePct : 0,
+            riderWeightKg: s.profile.weightKg,
+            bikeWeightKg: s.profile.bikeWeightKg,
+            cda: s.profile.cda,
+            crr: s.profile.crr,
+            headwindMs: curAero.headwindMs,
+            draftFactor: curAero.draftFactor,
+          },
+          1,
+        );
+
+        // 5-second Peloton Teleport Speed-Match Assist (when rider is actively pedaling > 30 RPM)
+        if (speedMatchAssistSec > 0) {
+          speedMatchAssistSec -= 1;
+          if (cadenceRpm >= 30 && assistTargetSpeedKmh > 0) {
+            curSpeedKmh = Number((curSpeedKmh * 0.35 + assistTargetSpeedKmh * 0.65).toFixed(1));
+          }
+        }
+
+        // Group Ride "Keep Everyone Together" smooth rubber-banding when pedaling
+        if (onlineSt.groupKeepTogether && onlineSt.groupAvgSpeedKmh > 3 && cadenceRpm >= 30) {
+          curSpeedKmh = Number((curSpeedKmh * 0.45 + onlineSt.groupAvgSpeedKmh * 0.55).toFixed(1));
+        }
+
+        curDistanceM += curSpeedKmh / 3.6;
+
+        // Open-World Free Ride: seamlessly extend ahead onto continuing Bandung roads before
+        // reaching the end of the current path (or auto U-Turn at a mountain dead-end like Kawah Ratu)
+        if (s.rideMode === 'freeride' && curFreeRideRoute && curFreeRideMeta) {
+          const cont = autoContinueFreeRideRoute(curFreeRideRoute, curFreeRideMeta, curDistanceM);
+          if (cont.action !== 'none') {
+            curFreeRideRoute = cont.route;
+            curFreeRideMeta = cont.meta;
+          }
+        }
+
+        if (activeVisualRoute) {
+          onlineSt.trackLiveSegments({
+            routeId: activeVisualRoute.id,
+            distanceM: curDistanceM,
+            elapsedRideSec: curElapsedSec,
+            powerW,
+            hrBpm: heartRateBpm,
+            headwindMs: curAero.headwindMs,
+            weightKg: s.profile.weightKg,
+            sensorSource: sensorSourceNow,
+          });
+        }
+
+        newPoints.push({
+          timestamp: stepTs,
+          elapsedSec: curElapsedSec,
+          powerW,
+          targetPowerW: s.rideMode === 'erg' ? curTargetPowerW : undefined,
+          cadenceRpm,
+          heartRateBpm,
+          speedKmh: curSpeedKmh,
+          distanceM: Number(curDistanceM.toFixed(1)),
+          elevationM: Number(curElevationM.toFixed(1)),
+          gradePct: Number(curGradePct.toFixed(1)),
+          lat: curLat,
+          lon: curLon,
+          resistancePct: s.rideMode === 'resistance' ? s.manualResistancePct : undefined,
+          windSpeedKmh: liveWind.gustKmh,
+          draftFactor: curAero.draftFactor,
+        });
+      }
+
+      if (!curAero) return;
+
+      onlineSt.setLiveAero(curAero);
+
+      // Issue active smart-trainer FTMS command once with latest computed state
+      if (s.rideMode === 'erg') {
+        if (lastErgCommand?.kind === 'erg') {
+          void sensorManager.sendErgTargetPower(lastErgCommand.watts, {
+            powerMatchEnabled: s.profile.powerMatchEnabled,
+          });
+        } else if (lastErgCommand?.kind === 'sim_flat') {
+          void sensorManager.sendSimParameters({ gradePct: 0, crr: s.profile.crr });
+        }
       } else if (s.rideMode === 'sim' || s.rideMode === 'freeride') {
-        const hybridBonus = s.profile.hybridAeroAssist !== false ? aero.effectiveGradeDeltaPct : 0;
-        // Apply trainerDifficulty only to road climb slope, keeping full aerodynamic wind/draft
-        // resistance change (±2.5% clamped) so stepping out to break the wind is clearly felt on pedals!
-        const scaledGrade = gradePct * (s.profile.trainerDifficulty / 100) + hybridBonus;
-        const effCw = Number((0.51 * (1 - aero.draftFactor)).toFixed(2));
+        const hybridBonus = s.profile.hybridAeroAssist !== false ? curAero.effectiveGradeDeltaPct : 0;
+        const scaledGrade = curGradePct * (s.profile.trainerDifficulty / 100) + hybridBonus;
+        const effCw = Number((0.51 * (1 - curAero.draftFactor)).toFixed(2));
         void sensorManager.sendSimParameters({
           gradePct: scaledGrade,
-          windSpeedMs: aero.headwindMs,
+          windSpeedMs: curAero.headwindMs,
           crr: s.profile.crr,
           cw: effCw,
         });
       } else {
-        // Manual Resistance mode
         void sensorManager.sendResistanceLevel(s.manualResistancePct);
       }
 
-      // Compute virtual speed from cycling physics (with live headwind/tailwind + peloton draft!)
-      let speedKmh = stepVirtualSpeedKmh(
-        s.telemetry.speedKmh,
-        {
-          powerW,
-          gradePct: s.rideMode === 'sim' || s.rideMode === 'freeride' ? gradePct : 0,
-          riderWeightKg: s.profile.weightKg,
-          bikeWeightKg: s.profile.bikeWeightKg,
-          cda: s.profile.cda,
-          crr: s.profile.crr,
-          headwindMs: aero.headwindMs,
-          draftFactor: aero.draftFactor,
-        },
-        1,
-      );
-
-      // 5-second Peloton Teleport Speed-Match Assist (when rider is actively pedaling > 30 RPM)
-      if (speedMatchAssistSec > 0) {
-        speedMatchAssistSec -= 1;
-        if (cadenceRpm >= 30 && assistTargetSpeedKmh > 0) {
-          speedKmh = Number((speedKmh * 0.35 + assistTargetSpeedKmh * 0.65).toFixed(1));
-        }
-      }
-
-      // Group Ride "Keep Everyone Together" smooth rubber-banding when pedaling
-      if (onlineSt.groupKeepTogether && onlineSt.groupAvgSpeedKmh > 3 && cadenceRpm >= 30) {
-        speedKmh = Number((speedKmh * 0.45 + onlineSt.groupAvgSpeedKmh * 0.55).toFixed(1));
-      }
-
-      const nextDistanceM = s.telemetry.distanceM + speedKmh / 3.6;
-
-      // Broadcast compact live telemetry & track live KOM segments using ACTUAL power sensor source!
-      const sensorSourceNow = resolvePowerSensorSource(s.devices, s.assignments);
-
+      // Broadcast compact live telemetry to Go realtime Hub (runs even while minimized via Web Worker!)
+      const finalWind = useOnlineStore.getState().wind;
       onlineSt.sendLiveTelemetry({
-        d: Number(nextDistanceM.toFixed(1)),
-        v: speedKmh,
+        d: Number(curDistanceM.toFixed(1)),
+        v: curSpeedKmh,
         w: powerW,
         wkg: Number((powerW / Math.max(35, s.profile.weightKg)).toFixed(2)),
         rpm: cadenceRpm,
-        g: Number(gradePct.toFixed(1)),
+        g: Number(curGradePct.toFixed(1)),
         lane: 1.12,
-        draft: aero.draftFactor,
-        lat,
-        lon,
-        hdg: headingDeg,
+        draft: curAero.draftFactor,
+        lat: curLat,
+        lon: curLon,
+        ele: Number(curElevationM.toFixed(1)),
+        hdg: curHeadingDeg,
       });
 
-      if (activeVisualRoute) {
-        onlineSt.trackLiveSegments({
-          routeId: activeVisualRoute.id,
-          distanceM: nextDistanceM,
-          elapsedRideSec: nextElapsedSec,
-          powerW,
-          hrBpm: heartRateBpm,
-          headwindMs: aero.headwindMs,
-          weightKg: s.profile.weightKg,
-          sensorSource: sensorSourceNow,
-        });
-      }
-
-      const point: TelemetryPoint = {
-        timestamp: now,
-        elapsedSec: nextElapsedSec,
-        powerW,
-        targetPowerW: s.rideMode === 'erg' ? targetPowerW : undefined,
-        cadenceRpm,
-        heartRateBpm,
-        speedKmh,
-        distanceM: Number(nextDistanceM.toFixed(1)),
-        elevationM: Number(elevationM.toFixed(1)),
-        gradePct: Number(gradePct.toFixed(1)),
-        lat,
-        lon,
-        resistancePct: s.rideMode === 'resistance' ? s.manualResistancePct : undefined,
-        windSpeedKmh: onlineSt.wind.gustKmh,
-        draftFactor: aero.draftFactor,
-      };
-
       set({
-        workoutElapsedSec: nextWorkoutElapsedSec,
+        workoutElapsedSec: curWorkoutElapsedSec,
+        ...(curFreeRideRoute !== s.freeRideRoute
+          ? { freeRideRoute: curFreeRideRoute, freeRideMeta: curFreeRideMeta }
+          : {}),
         telemetry: {
           powerInstantW: powerW,
           power3sW,
           power10sW,
           cadenceRpm,
           heartRateBpm,
-          speedKmh,
-          distanceM: nextDistanceM,
-          elevationM,
-          elevationGainM,
-          gradePct,
-          targetPowerW,
+          speedKmh: curSpeedKmh,
+          distanceM: curDistanceM,
+          elevationM: curElevationM,
+          elevationGainM: curElevationGainM,
+          gradePct: curGradePct,
+          targetPowerW: curTargetPowerW,
           resistancePct: s.manualResistancePct,
-          elapsedSec: nextElapsedSec,
-          draftFactor: aero.draftFactor,
-          wattsSaved: aero.wattsSaved,
-          draftStatus: aero.status,
-          headwindMs: aero.headwindMs,
-          crosswindMs: aero.crosswindMs,
-          windSpeedKmh: onlineSt.wind.gustKmh,
-          windFromDeg: onlineSt.wind.fromDeg,
+          elapsedSec: curElapsedSec,
+          draftFactor: curAero.draftFactor,
+          wattsSaved: curAero.wattsSaved,
+          draftStatus: curAero.status,
+          headwindMs: curAero.headwindMs,
+          crosswindMs: curAero.crosswindMs,
+          windSpeedKmh: finalWind.gustKmh,
+          windFromDeg: finalWind.fromDeg,
         },
-        recordedPoints: [...s.recordedPoints, point],
+        recordedPoints: [...s.recordedPoints, ...newPoints],
       });
     };
 
-    tickTimer = setInterval(runTick, 1000);
-    runTick();
+    // Drive 1 Hz ride simulation from Dedicated Web Worker so minimizing browser / standby NEVER stops cycling!
+    backgroundTicker.start(RIDE_TICK_CHANNEL, 1000, () => runTick(false));
+
+    // Also flush any wall-clock delta immediately upon returning from OS sleep or hidden tab
+    const onWake = () => {
+      if (typeof document === 'undefined' || !document.hidden) {
+        runTick(false);
+      }
+    };
+    if (typeof document !== 'undefined') {
+      document.addEventListener('visibilitychange', onWake);
+    }
+    if (typeof window !== 'undefined') {
+      window.addEventListener('focus', onWake);
+    }
+    rideVisibilityCleanup = () => {
+      if (typeof document !== 'undefined') {
+        document.removeEventListener('visibilitychange', onWake);
+      }
+      if (typeof window !== 'undefined') {
+        window.removeEventListener('focus', onWake);
+      }
+    };
+
+    runTick(true);
   },
 
   pauseRide: () => {
@@ -1652,15 +1803,14 @@ export const useAppStore = create<AppState>((set, get) => ({
 
   resumeRide: () => {
     if (get().rideStatus === 'paused') {
+      // Re-anchor wall clock so paused duration is never counted as catch-up distance/time
+      rideLastTickAtMs = Date.now();
       set({ rideStatus: 'running' });
     }
   },
 
   finishAndSaveRide: async (customTitle) => {
-    if (tickTimer) {
-      clearInterval(tickTimer);
-      tickTimer = null;
-    }
+    stopRideBackgroundLoops();
 
     const state = get();
     if (state.recordedPoints.length === 0) {
@@ -1808,10 +1958,7 @@ export const useAppStore = create<AppState>((set, get) => ({
   },
 
   discardRide: () => {
-    if (tickTimer) {
-      clearInterval(tickTimer);
-      tickTimer = null;
-    }
+    stopRideBackgroundLoops();
     powerWindowBuffer = [];
     useOnlineStore.getState().resetLiveSegmentTracker();
     set({

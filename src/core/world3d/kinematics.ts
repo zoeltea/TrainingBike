@@ -1,4 +1,5 @@
 import type { Route } from '../../types/cycling';
+import { BANDUNG_WORLD_ORIGIN, gpsToWorld3D, isGpsInBandungRaya } from './worldOrigin';
 
 export interface Vec2 {
   x: number;
@@ -92,20 +93,36 @@ export function buildRoad3DPoints(route: Route, elevationExaggeration = 1.25): R
   const baseEle = pts[0].elevationM;
 
   if (hasGps) {
-    const lat0 = pts[0].lat!;
-    const lon0 = pts[0].lon!;
-    const cosLat = Math.cos((lat0 * Math.PI) / 180);
+    const useCanonicalBandung = isGpsInBandungRaya(pts[0].lat!, pts[0].lon!);
+    const lat0 = useCanonicalBandung ? BANDUNG_WORLD_ORIGIN.lat : pts[0].lat!;
+    const lon0 = useCanonicalBandung ? BANDUNG_WORLD_ORIGIN.lon : pts[0].lon!;
+    const originEle = useCanonicalBandung ? BANDUNG_WORLD_ORIGIN.baseEleM : baseEle;
+    const cosLat = useCanonicalBandung
+      ? BANDUNG_WORLD_ORIGIN.cosLat
+      : Math.cos((lat0 * Math.PI) / 180);
 
-    return pts.map((p) => ({
-      distanceM: p.distanceM,
-      elevationM: p.elevationM,
-      gradePct: p.gradePct,
-      pos: {
-        x: Number(((p.lon! - lon0) * 111320 * cosLat).toFixed(2)),
-        y: Number(((p.elevationM - baseEle) * elevationExaggeration).toFixed(2)),
-        z: Number((-(p.lat! - lat0) * 111320).toFixed(2)),
-      },
-    }));
+    return pts.map((p) => {
+      const w = useCanonicalBandung
+        ? gpsToWorld3D(p.lat!, p.lon!, p.elevationM, {
+            ...BANDUNG_WORLD_ORIGIN,
+            eleScale: elevationExaggeration,
+          })
+        : {
+            x: (p.lon! - lon0) * 111320 * cosLat,
+            y: (p.elevationM - originEle) * elevationExaggeration,
+            z: -(p.lat! - lat0) * 111320,
+          };
+      return {
+        distanceM: p.distanceM,
+        elevationM: p.elevationM,
+        gradePct: p.gradePct,
+        pos: {
+          x: Number(w.x.toFixed(2)),
+          y: Number(w.y.toFixed(2)),
+          z: Number(w.z.toFixed(2)),
+        },
+      };
+    });
   }
 
   // Synthetic non-GPS routes: create scenic sweeping curves along -Z
@@ -207,42 +224,87 @@ export function sampleRoadFrameAtDistance(
   const span = Math.max(0.001, p1.distanceM - p0.distanceM);
   const t = (safeD - p0.distanceM) / span;
 
-  // Catmull-Rom smooth position interpolation across [pm1, p0, p1, p2]
+  // Arc-length-parameterized Cubic Hermite interpolation across [pm1, p0, p1, p2].
+  // Unlike uniform Catmull-Rom (which loops backwards & flips the road/hillside 180°
+  // whenever a ~60m straight approach meets a ~5m OSM intersection stub), scaling
+  // node slopes by actual distanceM spans guarantees strictly forward, loop-free curves!
   const pm1 = roadPoints[Math.max(0, lo - 1)];
   const p2 = roadPoints[Math.min(roadPoints.length - 1, lo + 2)];
 
-  const catmull = (v0: number, v1: number, v2: number, v3: number, u: number) => {
-    const u2 = u * u;
-    const u3 = u2 * u;
-    return (
-      0.5 *
-      (2 * v1 +
-        (-v0 + v2) * u +
-        (2 * v0 - 5 * v1 + 4 * v2 - v3) * u2 +
-        (-v0 + 3 * v1 - 3 * v2 + v3) * u3)
-    );
+  const h = Math.max(0.001, p1.distanceM - p0.distanceM);
+  const hPrev = p0.distanceM - pm1.distanceM;
+  const hNext = p2.distanceM - p1.distanceM;
+
+  const vCur: Vec3 = {
+    x: (p1.pos.x - p0.pos.x) / h,
+    y: (p1.pos.y - p0.pos.y) / h,
+    z: (p1.pos.z - p0.pos.z) / h,
+  };
+  const vPrev: Vec3 =
+    hPrev > 0.001
+      ? {
+          x: (p0.pos.x - pm1.pos.x) / hPrev,
+          y: (p0.pos.y - pm1.pos.y) / hPrev,
+          z: (p0.pos.z - pm1.pos.z) / hPrev,
+        }
+      : vCur;
+  const vNext: Vec3 =
+    hNext > 0.001
+      ? {
+          x: (p2.pos.x - p1.pos.x) / hNext,
+          y: (p2.pos.y - p1.pos.y) / hNext,
+          z: (p2.pos.z - p1.pos.z) / hNext,
+        }
+      : vCur;
+
+  const blendSlope = (vA: Vec3, vB: Vec3, fallback: Vec3): Vec3 => {
+    const la = Math.hypot(vA.x, vA.z);
+    const lb = Math.hypot(vB.x, vB.z);
+    if (la < 1e-4 || lb < 1e-4) return fallback;
+    const dot2d = (vA.x * vB.x + vA.z * vB.z) / (la * lb);
+    // On extreme >120° reversals (U-turns), keep slope forward-aligned with current segment
+    if (dot2d < -0.5) return fallback;
+    return {
+      x: 0.5 * (vA.x + vB.x),
+      y: 0.5 * (vA.y + vB.y),
+      z: 0.5 * (vA.z + vB.z),
+    };
   };
 
-  const catmullDeriv = (v0: number, v1: number, v2: number, v3: number, u: number) => {
-    const u2 = u * u;
-    return (
-      0.5 *
-      ((-v0 + v2) +
-        2 * (2 * v0 - 5 * v1 + 4 * v2 - v3) * u +
-        3 * (-v0 + 3 * v1 - 3 * v2 + v3) * u2)
-    );
-  };
+  const m0 = blendSlope(vPrev, vCur, vCur);
+  const m1 = blendSlope(vCur, vNext, vCur);
+
+  const t0x = m0.x * h;
+  const t0y = m0.y * h;
+  const t0z = m0.z * h;
+  const t1x = m1.x * h;
+  const t1y = m1.y * h;
+  const t1z = m1.z * h;
+
+  const u = t;
+  const u2 = u * u;
+  const u3 = u2 * u;
+
+  const h00 = 2 * u3 - 3 * u2 + 1;
+  const h10 = u3 - 2 * u2 + u;
+  const h01 = -2 * u3 + 3 * u2;
+  const h11 = u3 - u2;
 
   const pos: Vec3 = {
-    x: catmull(pm1.pos.x, p0.pos.x, p1.pos.x, p2.pos.x, t),
-    y: catmull(pm1.pos.y, p0.pos.y, p1.pos.y, p2.pos.y, t),
-    z: catmull(pm1.pos.z, p0.pos.z, p1.pos.z, p2.pos.z, t),
+    x: h00 * p0.pos.x + h10 * t0x + h01 * p1.pos.x + h11 * t1x,
+    y: h00 * p0.pos.y + h10 * t0y + h01 * p1.pos.y + h11 * t1y,
+    z: h00 * p0.pos.z + h10 * t0z + h01 * p1.pos.z + h11 * t1z,
   };
 
-  // Analytic C1-continuous forward tangent along Catmull-Rom spline (eliminates waypoint kinks)
-  const rawTx = catmullDeriv(pm1.pos.x, p0.pos.x, p1.pos.x, p2.pos.x, t);
-  const rawTy = catmullDeriv(pm1.pos.y, p0.pos.y, p1.pos.y, p2.pos.y, t);
-  const rawTz = catmullDeriv(pm1.pos.z, p0.pos.z, p1.pos.z, p2.pos.z, t);
+  // Analytic C1-continuous forward tangent along the Arc-Length Cubic Hermite spline
+  const dh00 = 6 * u2 - 6 * u;
+  const dh10 = 3 * u2 - 4 * u + 1;
+  const dh01 = -6 * u2 + 6 * u;
+  const dh11 = 3 * u2 - 2 * u;
+
+  const rawTx = dh00 * p0.pos.x + dh10 * t0x + dh01 * p1.pos.x + dh11 * t1x;
+  const rawTy = dh00 * p0.pos.y + dh10 * t0y + dh01 * p1.pos.y + dh11 * t1y;
+  const rawTz = dh00 * p0.pos.z + dh10 * t0z + dh01 * p1.pos.z + dh11 * t1z;
   const rawLen = Math.hypot(rawTx, rawTy, rawTz);
 
   const tangent =

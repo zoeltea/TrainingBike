@@ -1,4 +1,5 @@
 import type { WindVector } from '../aerodynamics';
+import { backgroundTicker } from '../backgroundTicker';
 import { getWsUrl } from './config';
 
 export interface OnlineBotSnapshot {
@@ -17,6 +18,10 @@ export interface OnlineBotSnapshot {
   bike: string;
   draft: number;
   tierId: string;
+  lat?: number;
+  lon?: number;
+  ele?: number;
+  hdg?: number;
 }
 
 export interface OnlineRiderSnapshot {
@@ -37,6 +42,7 @@ export interface OnlineRiderSnapshot {
   bike: string;
   lat?: number;
   lon?: number;
+  ele?: number;
   hdg?: number;
   emote?: string;
 }
@@ -59,6 +65,7 @@ export interface LiveTelemetryPayload {
   draft: number;
   lat?: number;
   lon?: number;
+  ele?: number;
   hdg?: number;
 }
 
@@ -100,7 +107,9 @@ export interface RealtimeCallbacks {
 }
 
 const STALE_SOCKET_TIMEOUT_MS = 6500;
+const STALE_SOCKET_HIDDEN_TIMEOUT_MS = 16000;
 const WATCHDOG_INTERVAL_MS = 2500;
+const WATCHDOG_TICKER_CHANNEL = 'realtime-ws-watchdog';
 
 class RealtimeClient {
   private ws: WebSocket | null = null;
@@ -110,7 +119,6 @@ class RealtimeClient {
   private lastTelemetry: LiveTelemetryPayload | null = null;
   private callbacks: RealtimeCallbacks = {};
   private reconnectTimer: ReturnType<typeof setTimeout> | null = null;
-  private watchdogTimer: ReturnType<typeof setInterval> | null = null;
   private lastMessageAtMs = 0;
   private attempt = 0;
   private hasConnectedOnce = false;
@@ -225,18 +233,20 @@ class RealtimeClient {
 
   private startWatchdog(): void {
     this.stopWatchdog();
-    this.watchdogTimer = setInterval(() => {
+    backgroundTicker.start(WATCHDOG_TICKER_CHANNEL, WATCHDOG_INTERVAL_MS, (nowMs) => {
       if (this.intentionalClose || !this.roomId) return;
       if (typeof navigator !== 'undefined' && navigator.onLine === false) {
         if (this.state !== 'reconnecting') this.handleBrowserOffline();
         return;
       }
-      // Detect silent half-open TCP socket (no welcome/batch frame for > 6.5s while claiming OPEN)
+      const isHidden = typeof document !== 'undefined' && document.hidden;
+      const staleThresholdMs = isHidden ? STALE_SOCKET_HIDDEN_TIMEOUT_MS : STALE_SOCKET_TIMEOUT_MS;
+      // Detect silent half-open TCP socket (no welcome/batch frame while claiming OPEN)
       if (
         this.ws &&
         this.ws.readyState === WebSocket.OPEN &&
         this.lastMessageAtMs > 0 &&
-        Date.now() - this.lastMessageAtMs > STALE_SOCKET_TIMEOUT_MS
+        nowMs - this.lastMessageAtMs > staleThresholdMs
       ) {
         const stale = this.ws;
         this.ws = null;
@@ -248,14 +258,11 @@ class RealtimeClient {
         }
         this.scheduleReconnect();
       }
-    }, WATCHDOG_INTERVAL_MS);
+    });
   }
 
   private stopWatchdog(): void {
-    if (this.watchdogTimer) {
-      clearInterval(this.watchdogTimer);
-      this.watchdogTimer = null;
-    }
+    backgroundTicker.stop(WATCHDOG_TICKER_CHANNEL);
   }
 
   private openSocket(): void {

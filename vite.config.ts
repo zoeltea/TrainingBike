@@ -45,7 +45,24 @@ export default defineConfig({
       },
       workbox: {
         globPatterns: ['**/*.{js,css,html,ico,png,svg,woff2,tbdem,glb,wasm}'],
+        globIgnores: ['**/models/scenery/extra/**', '**/world/bandung_v1/chunks/**'],
         maximumFileSizeToCacheInBytes: 6 * 1024 * 1024,
+        runtimeCaching: [
+          {
+            urlPattern: /models\/scenery\/extra\/.*\.glb$/i,
+            handler: 'CacheFirst',
+            options: {
+              cacheName: 'trainingbike-scenery-extra-v1',
+              expiration: {
+                maxEntries: 64,
+                maxAgeSeconds: 60 * 60 * 24 * 90,
+              },
+              cacheableResponse: {
+                statuses: [0, 200],
+              },
+            },
+          },
+        ],
         cleanupOutdatedCaches: true,
         clientsClaim: true,
         skipWaiting: true,

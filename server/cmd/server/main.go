@@ -16,6 +16,7 @@ import (
 	"trainingbike-server/internal/peloton"
 	"trainingbike-server/internal/realtime"
 	"trainingbike-server/internal/store"
+	"trainingbike-server/internal/worldbots"
 )
 
 func main() {
@@ -53,7 +54,9 @@ func main() {
 
 	hub := realtime.NewHub(cfg.AllowedOrigins)
 	pm := peloton.NewManager(hub.RoomHumanCount)
+	wb := worldbots.NewManager(cfg.WorldBotCount)
 	hub.AttachPelotons(pm)
+	hub.AttachWorldBots(wb)
 	pm.Start()
 	hub.Start()
 	defer pm.Stop()

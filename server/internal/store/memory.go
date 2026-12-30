@@ -25,25 +25,27 @@ type MemoryStore struct {
 	plans         map[string]SyncBlobItem   // userID:id
 	groups        map[string]GroupRide      // id
 	groupsByCode  map[string]string         // code -> id
-	segments      map[string]Segment
-	efforts       []SegmentEffort
+	segments         map[string]Segment
+	efforts          []SegmentEffort
+	worldCustomProps map[string]WorldCustomProp
 }
 
 func NewMemoryStore() *MemoryStore {
 	return &MemoryStore{
-		users:         make(map[string]User),
-		usersByEmail:  make(map[string]string),
-		oauthLinks:    make(map[string]string),
-		refreshTokens: make(map[string]RefreshTokenRecord),
-		profiles:      make(map[string]RiderProfile),
-		activities:    make(map[string]ActivityRecord),
-		routes:        make(map[string]CustomRoute),
-		locations:     make(map[string]SavedLocation),
-		workouts:      make(map[string]SyncBlobItem),
-		plans:         make(map[string]SyncBlobItem),
-		groups:        make(map[string]GroupRide),
-		groupsByCode:  make(map[string]string),
-		segments:      make(map[string]Segment),
+		users:            make(map[string]User),
+		usersByEmail:     make(map[string]string),
+		oauthLinks:       make(map[string]string),
+		refreshTokens:    make(map[string]RefreshTokenRecord),
+		profiles:         make(map[string]RiderProfile),
+		activities:       make(map[string]ActivityRecord),
+		routes:           make(map[string]CustomRoute),
+		locations:        make(map[string]SavedLocation),
+		workouts:         make(map[string]SyncBlobItem),
+		plans:            make(map[string]SyncBlobItem),
+		groups:           make(map[string]GroupRide),
+		groupsByCode:     make(map[string]string),
+		segments:         make(map[string]Segment),
+		worldCustomProps: make(map[string]WorldCustomProp),
 		efforts:       make([]SegmentEffort, 0),
 	}
 }
@@ -519,4 +521,28 @@ func (m *MemoryStore) GetUserBestSegmentEffort(_ context.Context, segmentID, use
 		return nil, ErrNotFound
 	}
 	return best, nil
+}
+
+func (m *MemoryStore) ListActiveWorldCustomProps(_ context.Context, worldID string) ([]WorldCustomProp, error) {
+	m.mu.RLock()
+	defer m.mu.RUnlock()
+	out := make([]WorldCustomProp, 0)
+	for _, p := range m.worldCustomProps {
+		if p.WorldID == worldID && p.Active {
+			out = append(out, p)
+		}
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].ID < out[j].ID })
+	return out, nil
+}
+
+func (m *MemoryStore) UpsertWorldCustomProp(_ context.Context, prop *WorldCustomProp) error {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	cp := *prop
+	if cp.UpdatedAt.IsZero() {
+		cp.UpdatedAt = time.Now()
+	}
+	m.worldCustomProps[cp.ID] = cp
+	return nil
 }

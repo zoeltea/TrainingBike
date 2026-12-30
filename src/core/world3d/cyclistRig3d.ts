@@ -9,6 +9,10 @@ import { shouldRideOutOfSaddle, solveCyclistLegIK2D } from './kinematics';
 
 export interface CyclistRig3D {
   root: THREE.Group;
+  /** Resolves once the target 3D model (Blender GLB) is mounted and ready to display */
+  ready: Promise<void>;
+  /** Synchronous readiness check (true immediately when cached in memory!) */
+  isReady: () => boolean;
   update: (params: {
     dtSec: number;
     cadenceRpm: number;
@@ -118,7 +122,7 @@ export function createCyclistRig3D(
   root.add(contactShadow);
 
   // FAST PATH: If modular Blender GLB bundle is already cached in memory, build synchronously (< 2ms)
-  // with zero wasted procedural geometry allocations (instant switching in Garage & Peloton LOD!)
+  // with zero wasted procedural geometry allocations (instant switching in Garage & Peloton!)
   const cachedGlbBundle = glbSpec?.useGlb ? getCachedModularBundle(glbSpec) : null;
   if (cachedGlbBundle) {
     const glbRig = buildModularGlbRig(
@@ -132,6 +136,8 @@ export function createCyclistRig3D(
     root.add(glbRig.group);
     return {
       root,
+      ready: Promise.resolve(),
+      isReady: () => true,
       update: (params) => glbRig.update(params),
       setColors: (jerseyHex, bikeHex) => glbRig.setColors(jerseyHex, bikeHex),
       dispose: () => {
@@ -143,8 +149,86 @@ export function createCyclistRig3D(
     };
   }
 
-  // PROCEDURAL PATH (Used immediately for Gravel/MTB XC, LOD Lite peloton riders,
-  // and as zero-blank progressive placeholder while first-time GLB Draco decode finishes!)
+  // ZERO-BLINK ASYNC GLB PATH: When GLB is still cold-decoding for ~150-350ms on very first boot,
+  // NEVER flash the old procedural mannequin as a placeholder! Hold cleanly hidden until GLB mounts,
+  // and only fall back to procedural if loading genuinely fails (e.g. headless test / missing file).
+  if (glbSpec?.useGlb && typeof window !== 'undefined' && typeof document !== 'undefined') {
+    contactShadow.visible = false;
+    let activeGlb: ModularGlbRigHandle | null = null;
+    let fallbackProc: CyclistRig3D | null = null;
+    let disposed = false;
+    let readyFlag = false;
+    let currentJerseyHex = initialJerseyHex;
+    let currentBikeHex = initialBikeHex;
+    let lastUpdateParams: Parameters<CyclistRig3D['update']>[0] | null = null;
+
+    const ready = loadModularBundle(glbSpec)
+      .then((bundle) => {
+        if (disposed) return;
+        const glbRig = buildModularGlbRig(
+          bundle,
+          kit,
+          avatar,
+          currentJerseyHex,
+          currentBikeHex,
+          castShadow,
+        );
+        activeGlb = glbRig;
+        if (lastUpdateParams) {
+          glbRig.update({ ...lastUpdateParams, dtSec: 0 });
+        }
+        contactShadow.visible = true;
+        root.add(glbRig.group);
+        readyFlag = true;
+      })
+      .catch(() => {
+        if (disposed) return;
+        // Genuine load failure fallback (never runs during normal operation)
+        fallbackProc = createCyclistRig3D(
+          currentJerseyHex,
+          currentBikeHex,
+          appearance,
+          lite,
+          false,
+          castShadow,
+        );
+        if (lastUpdateParams) {
+          fallbackProc.update({ ...lastUpdateParams, dtSec: 0 });
+        }
+        contactShadow.visible = false;
+        root.add(fallbackProc.root);
+        readyFlag = true;
+      });
+
+    return {
+      root,
+      ready,
+      isReady: () => readyFlag,
+      update: (params) => {
+        lastUpdateParams = params;
+        if (activeGlb) activeGlb.update(params);
+        else fallbackProc?.update(params);
+      },
+      setColors: (jerseyHex, bikeHex) => {
+        currentJerseyHex = jerseyHex;
+        currentBikeHex = bikeHex;
+        activeGlb?.setColors(jerseyHex, bikeHex);
+        fallbackProc?.setColors(jerseyHex, bikeHex);
+      },
+      dispose: () => {
+        disposed = true;
+        activeGlb?.dispose();
+        activeGlb = null;
+        fallbackProc?.dispose();
+        fallbackProc = null;
+        contactShadow.geometry.dispose();
+        shadowMat.dispose();
+        contactShadowTex.dispose();
+      },
+    };
+  }
+
+  // PROCEDURAL FALLBACK PATH (Only used when preferGlb = false or in non-browser headless tests)
   const textures = textureLease();
   const tt = kit.bike.type === 'tt_triathlon',
     mtb = kit.bike.type === 'mtb_xc';
@@ -154,12 +238,6 @@ export function createCyclistRig3D(
 
   const swayGroup = new THREE.Group();
   root.add(swayGroup);
-
-  let activeGlb: ModularGlbRigHandle | null = null;
-  let disposed = false;
-  let currentJerseyHex = initialJerseyHex;
-  let currentBikeHex = initialBikeHex;
-  let lastUpdateParams: Parameters<CyclistRig3D['update']>[0] | null = null;
 
   const initialAccent = new THREE.Color(initialJerseyHex || '#f05423');
   const initialSleeve = initialAccent.clone().lerp(new THREE.Color('#ffffff'), 0.12);
@@ -627,32 +705,6 @@ export function createCyclistRig3D(
     });
   }
 
-  // Progressive async upgrade to Modular Blender GLB when first-time Draco decode completes
-  if (glbSpec?.useGlb) {
-    void loadModularBundle(glbSpec)
-      .then((bundle) => {
-        if (disposed) return;
-        const allowShadow = castShadow && torsoCore.castShadow;
-        const glbRig = buildModularGlbRig(
-          bundle,
-          kit,
-          avatar,
-          currentJerseyHex,
-          currentBikeHex,
-          allowShadow,
-        );
-        activeGlb = glbRig;
-        if (lastUpdateParams) {
-          glbRig.update({ ...lastUpdateParams, dtSec: 0 });
-        }
-        swayGroup.visible = false;
-        root.add(glbRig.group);
-      })
-      .catch(() => {
-        // Silently stay on procedural 3D rig (e.g. headless unit tests or missing asset)
-      });
-  }
-
   const update = (params: {
     dtSec: number;
     cadenceRpm: number;
@@ -665,11 +717,6 @@ export function createCyclistRig3D(
     standing?: boolean;
     isNight: boolean;
   }) => {
-    lastUpdateParams = params;
-    if (activeGlb) {
-      activeGlb.update(params);
-      return;
-    }
     const { dtSec, cadenceRpm, speedKmh, powerW, ftp, gradePct, isNight } = params;
 
     // 1. Advance crank & wheel angles smoothly using true bike wheel radius
@@ -836,9 +883,6 @@ export function createCyclistRig3D(
   };
 
   const setColors = (jerseyHex: string, bikeHex: string) => {
-    currentJerseyHex = jerseyHex;
-    currentBikeHex = bikeHex;
-    activeGlb?.setColors(jerseyHex, bikeHex);
     const col = new THREE.Color(jerseyHex || '#f05423');
     jerseyMat.map = textures.jersey(avatar.pattern, jerseyHex);
     sleeveMat.color.copy(col).lerp(new THREE.Color('#ffffff'), 0.12);
@@ -846,9 +890,6 @@ export function createCyclistRig3D(
   };
 
   const dispose = () => {
-    disposed = true;
-    activeGlb?.dispose();
-    activeGlb = null;
     const materials = new Set<THREE.Material>();
     swayGroup.traverse((obj) => {
       if (obj instanceof THREE.Mesh) {
@@ -864,5 +905,5 @@ export function createCyclistRig3D(
     contactShadowTex.dispose();
     headLight.dispose();
   };
-  return { root, update, setColors, dispose };
+  return { root, ready: Promise.resolve(), isReady: () => true, update, setColors, dispose };
 }

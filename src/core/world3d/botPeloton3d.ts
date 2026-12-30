@@ -537,6 +537,8 @@ interface BotVisualInstance {
 
 export interface BotPeloton3D {
   group: THREE.Group;
+  ready: () => Promise<void>;
+  isReady: () => boolean;
   setDensity: (
     density: BotPelotonDensity,
     quality: GraphicsQuality,
@@ -843,8 +845,13 @@ export function createBotPeloton3D(
     clearInstances();
   };
 
+  const ready = () => Promise.all(instances.map((x) => x.rig.ready)).then(() => undefined);
+  const isReady = () => instances.every((x) => x.rig.isReady());
+
   return {
     group,
+    ready,
+    isReady,
     setDensity,
     resetAroundPlayer,
     update,

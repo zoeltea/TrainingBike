@@ -1,4 +1,4 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import type {
   BotPelotonDensity,
   CameraAngleMode,
@@ -55,6 +55,7 @@ export function CyclistScene3D({
   const engineRef = useRef<World3DEngine | null>(null);
   const nearbyCallbackRef = useRef(onNearbyRiders);
   nearbyCallbackRef.current = onNearbyRiders;
+  const [sceneReady, setSceneReady] = useState(false);
 
   // Mount Three.js engine once
   useEffect(() => {
@@ -77,6 +78,7 @@ export function CyclistScene3D({
         weightKg,
       },
       (entries) => nearbyCallbackRef.current?.(entries),
+      (ready) => setSceneReady(ready),
     );
     engine.updateTelemetry({
       distanceM,
@@ -143,6 +145,17 @@ export function CyclistScene3D({
   return (
     <div ref={containerRef} className="w-full h-full relative bg-[#0c0d0f]">
       <canvas ref={canvasRef} className="w-full h-full block" />
+      <div
+        aria-hidden={sceneReady}
+        className={`pointer-events-none absolute inset-0 z-20 flex flex-col items-center justify-center gap-3 bg-[#0c0d0f] transition-opacity duration-300 ${
+          sceneReady ? 'opacity-0' : 'opacity-100'
+        }`}
+      >
+        <div className="w-7 h-7 border-2 border-[#f05423] border-t-transparent rounded-full animate-spin" />
+        <div className="text-[11px] font-mono uppercase tracking-[0.18em] text-[#8c919a]">
+          Menyiapkan dunia 3D…
+        </div>
+      </div>
     </div>
   );
 }

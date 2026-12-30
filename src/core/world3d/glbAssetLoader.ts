@@ -22,7 +22,7 @@ function isBrowserEnv(): boolean {
   return typeof window !== 'undefined' && typeof document !== 'undefined';
 }
 
-function getGltfLoader(): GLTFLoader {
+export function getSharedGltfLoader(): GLTFLoader {
   if (!gltfLoaderSingleton) {
     const draco = new DRACOLoader();
     // Strictly local offline WASM/JS Draco decoder bundled in public/draco/ (zero CDN!)
@@ -32,6 +32,10 @@ function getGltfLoader(): GLTFLoader {
     gltfLoaderSingleton = loader;
   }
   return gltfLoaderSingleton;
+}
+
+function getGltfLoader(): GLTFLoader {
+  return getSharedGltfLoader();
 }
 
 function getTextureLoader(): THREE.TextureLoader {
@@ -215,26 +219,32 @@ export async function loadModularBundle(spec: GlbBikeAssetSpec): Promise<LoadedM
   };
 }
 
-let corePreloaded = false;
+let corePreloadPromise: Promise<void> | null = null;
 
 /**
- * Pre-warms core modular GLB files & decoders in the background so 3D World & Garage switch instantaneously.
+ * Pre-warms all modular cyclist, bike frameset, wheelset & brand decal GLB files in the background
+ * so 3D World, Peloton & Garage Studio mount instantaneously with ZERO old-model blink!
  */
-export function preloadCoreGlbAssets(): void {
-  if (corePreloaded || !isBrowserEnv()) return;
-  corePreloaded = true;
-  void Promise.allSettled([
+export function preloadCoreGlbAssets(): Promise<void> {
+  if (!isBrowserEnv()) return Promise.resolve();
+  if (corePreloadPromise) return corePreloadPromise;
+  corePreloadPromise = Promise.allSettled([
     loadModularGlb('cyclist_character.glb'),
     loadModularGlb('shared_bike_mechanicals.glb'),
     loadModularGlb('frameset_polygon_helios.glb'),
     loadModularGlb('frameset_cervelo_s5.glb'),
     loadModularGlb('frameset_colnago_y1rs.glb'),
+    loadModularGlb('wheelset_24mm_climbing.glb'),
     loadModularGlb('wheelset_35mm_allround.glb'),
     loadModularGlb('wheelset_50mm_aero.glb'),
+    loadModularGlb('wheelset_60mm_deep_sawtooth.glb'),
+    loadModularGlb('wheelset_tt_80mm_disc.glb'),
+    loadModularGlb('wheelset_tt_trispoke_disc.glb'),
     loadBrandDecalTexture('decal_frame_polygon.png'),
     loadBrandDecalTexture('decal_frame_cervelo.png'),
     loadBrandDecalTexture('decal_frame_colnago.png'),
     loadBrandDecalTexture('decal_rim_entity.png'),
     loadBrandDecalTexture('decal_rim_zipp.png'),
-  ]);
+  ]).then(() => undefined);
+  return corePreloadPromise;
 }

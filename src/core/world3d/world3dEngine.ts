@@ -12,6 +12,7 @@ import { bankAngle } from './kinematics';
 import { packAppearance, type RiderProfileAppearance } from '../garage/catalog';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
 import { preloadCoreGlbAssets } from './glbAssetLoader';
+import { preloadCoreSceneryAssets } from './sceneryAssetLoader';
 import { buildEnvironment3D, type Environment3D } from './environment3d';
 import {
   createBotPeloton3D,
@@ -22,6 +23,7 @@ import { createRemoteRiders3D, type RemoteRiders3D } from './remoteRiders3d';
 import { useOnlineStore } from '../../store/useOnlineStore';
 import { computeRightHandedForwardBasis } from './kinematics';
 import { getPowerZoneForWatts } from '../zones';
+import { gpsToWorld3D } from './worldOrigin';
 
 export interface World3DLiveTelemetry {
   distanceM: number;
@@ -83,8 +85,11 @@ export class World3DEngine {
   private bots: BotPeloton3D | null = null;
   private remoteRiders: RemoteRiders3D | null = null;
   private onNearbyRiders?: (entries: NearbyRiderEntry[]) => void;
+  private onSceneReady?: (ready: boolean) => void;
+  private readyToken = 0;
   private lastNearbyEmitSec = -10;
   private activeRouteId = '';
+  private activeRoute: Route | null = null;
   private lastSyncedBatchSeq = -1;
   private lastAppearanceSig = '';
   private lastRiderWorldPos = new THREE.Vector3();
@@ -134,12 +139,15 @@ export class World3DEngine {
     initialRoute: Route,
     config: World3DConfig,
     onNearbyRiders?: (entries: NearbyRiderEntry[]) => void,
+    onSceneReady?: (ready: boolean) => void,
   ) {
     this.canvas = canvas;
     this.config = { ...config };
     this.onNearbyRiders = onNearbyRiders;
+    this.onSceneReady = onSceneReady;
     this.lastTelemetryRecvMs = performance.now();
-    preloadCoreGlbAssets();
+    void preloadCoreGlbAssets();
+    void preloadCoreSceneryAssets();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -204,15 +212,22 @@ export class World3DEngine {
   loadRoute(route: Route): void {
     const sig = `${route.id}:${route.points.length}:${route.totalDistanceM}`;
     if (sig === this.activeRouteId) return;
+    const prevRoute = this.activeRoute;
+    const prevEnvCanonical = Boolean(this.env?.isCanonicalBandung);
+    const sameAnchor =
+      prevRoute !== null &&
+      prevRoute.id === route.id &&
+      prevRoute.points[0]?.lat !== undefined &&
+      prevRoute.points[0]?.lat === route.points[0]?.lat &&
+      prevRoute.points[0]?.lon === route.points[0]?.lon &&
+      this.telemetry.distanceM > 5;
+
     this.activeRouteId = sig;
+    this.activeRoute = route;
 
     if (this.road) {
       this.scene.remove(this.road.group);
       this.road.dispose();
-    }
-    if (this.env) {
-      this.scene.remove(this.env.group);
-      this.env.dispose();
     }
     if (this.bots) {
       this.scene.remove(this.bots.group);
@@ -223,34 +238,74 @@ export class World3DEngine {
     this.road = buildRoad3DVisual(route, maxAnisotropy);
     this.scene.add(this.road.group);
 
-    this.env = buildEnvironment3D(route, this.road, this.isSoftwareGl ? 'low' : this.config.quality);
-    this.scene.add(this.env.group);
-    this.env.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
+    // OPEN-WORLD PERFORMANCE: When moving between ANY two Bandung Raya routes (e.g. turning at
+    // Simpang 3/4, U-Turn, or picking a new destination in Open Map), KEEP the Canonical World
+    // Chunk Streamer & sky/lights 100% alive — ZERO world rebuild & ZERO blink!
+    const reuseCanonicalEnv = prevEnvCanonical && Boolean(this.road.isCanonicalBandung) && this.env !== null;
+    if (!reuseCanonicalEnv) {
+      if (this.env) {
+        this.scene.remove(this.env.group);
+        this.env.dispose();
+      }
+      this.env = buildEnvironment3D(route, this.road, this.isSoftwareGl ? 'low' : this.config.quality);
+      this.scene.add(this.env.group);
+      this.env.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
+    }
 
+    const initialBotDensity =
+      useOnlineStore.getState().sessionMode === 'online' ? 'off' : this.config.botDensity;
     this.bots = createBotPeloton3D(
       this.road,
-      this.config.botDensity,
+      initialBotDensity,
       this.config.quality,
       this.isSoftwareGl,
       this.telemetry.distanceM,
     );
     this.scene.add(this.bots.group);
 
-    if (this.remoteRiders) {
-      this.scene.remove(this.remoteRiders.group);
-      this.remoteRiders.dispose();
+    if (!this.remoteRiders) {
+      this.remoteRiders = createRemoteRiders3D(this.isSoftwareGl ? 'low' : this.config.quality);
+      this.scene.add(this.remoteRiders.group);
     }
-    this.remoteRiders = createRemoteRiders3D(this.isSoftwareGl ? 'low' : this.config.quality);
-    this.scene.add(this.remoteRiders.group);
 
-    this.visualDistanceM = this.telemetry.distanceM;
-    this.lastTelemetryDistM = this.telemetry.distanceM;
-    this.lastTelemetryRecvMs = performance.now();
+    if (!sameAnchor) {
+      this.visualDistanceM = this.telemetry.distanceM;
+      this.lastTelemetryDistM = this.telemetry.distanceM;
+      this.lastTelemetryRecvMs = performance.now();
+      this.cameraPosInitialized = false;
+      this.riderQuatInitialized = false;
+      this.hasLastRiderWorldPos = false;
+      if (!reuseCanonicalEnv) {
+        this.notifyReadyWhenLoaded();
+      }
+    }
     this.lastNearbyEmitSec = -10;
     this.lastSyncedBatchSeq = -1;
-    this.cameraPosInitialized = false;
-    this.riderQuatInitialized = false;
-    this.hasLastRiderWorldPos = false;
+  }
+
+  private notifyReadyWhenLoaded(): void {
+    const cyclistReady = this.cyclist.isReady();
+    const envReady = this.env ? this.env.isReady() : true;
+    const botsReady = this.bots ? this.bots.isReady() : true;
+    if (cyclistReady && envReady && botsReady) {
+      this.onSceneReady?.(true);
+      return;
+    }
+    this.onSceneReady?.(false);
+    const token = ++this.readyToken;
+    const maxWait = new Promise<void>((res) => setTimeout(res, 2200));
+    void Promise.race([
+      Promise.all([
+        this.cyclist.ready,
+        this.env?.ready ?? Promise.resolve(),
+        this.bots?.ready() ?? Promise.resolve(),
+      ]).then(() => undefined),
+      maxWait,
+    ]).then(() => {
+      if (!this.disposed && token === this.readyToken) {
+        this.onSceneReady?.(true);
+      }
+    });
   }
 
   updateTelemetry(next: World3DLiveTelemetry): void {
@@ -263,13 +318,14 @@ export class World3DEngine {
       this.lastTelemetryRecvMs = nowMs;
     }
 
-    // Hard resync only on intentional discontinuity (reset, new route, U-turn, reroute)
+    // Hard resync on intentional discontinuity (reset, new route, U-turn, reroute)
+    // OR when returning from a minimized/background tab where telemetry kept advancing while rAF was paused.
     const distDelta = Math.abs(next.distanceM - this.visualDistanceM);
-    if (distDelta > 45 || !next.isRunning) {
+    if (distDelta > 18 || !next.isRunning) {
       this.visualDistanceM = next.distanceM;
       this.lastTelemetryDistM = next.distanceM;
       this.lastTelemetryRecvMs = nowMs;
-      if (distDelta > 45) {
+      if (distDelta > 35) {
         this.cameraPosInitialized = false;
         this.riderQuatInitialized = false;
         this.bots?.resetAroundPlayer(this.visualDistanceM);
@@ -317,13 +373,26 @@ export class World3DEngine {
     if (patch.quality && patch.quality !== prevQuality) {
       this.applyQuality(this.config.quality);
       this.remoteRiders?.setQuality(this.isSoftwareGl ? 'low' : this.config.quality);
+      if (this.env?.isCanonicalBandung && !this.isSoftwareGl) {
+        this.env.setQuality(this.config.quality);
+      } else if (this.activeRoute && this.road && !this.isSoftwareGl) {
+        if (this.env) {
+          this.scene.remove(this.env.group);
+          this.env.dispose();
+        }
+        this.env = buildEnvironment3D(this.activeRoute, this.road, this.config.quality);
+        this.scene.add(this.env.group);
+        this.env.applyTimeOfDay(this.scene, this.config.timeOfDay, this.config.quality);
+      }
     }
     if (
       (patch.botDensity && patch.botDensity !== prevBots) ||
       (patch.quality && patch.quality !== prevQuality)
     ) {
+      const effectiveBotDensity =
+        useOnlineStore.getState().sessionMode === 'online' ? 'off' : this.config.botDensity;
       this.bots?.setDensity(
-        this.config.botDensity,
+        effectiveBotDensity,
         this.config.quality,
         this.isSoftwareGl,
         this.visualDistanceM,
@@ -432,13 +501,18 @@ export class World3DEngine {
       const extrapolatedTargetM = this.telemetry.distanceM + rawSpeedMs * elapsedSinceTickSec;
 
       const phaseErrM = extrapolatedTargetM - this.visualDistanceM;
-      // Gently steer velocity to close small phase error without ever halting or reversing
-      const maxBrake = smoothSpeedMs * 0.35;
-      const maxCatchup = smoothSpeedMs * 0.45 + 1.4;
-      const corrSpeedMs = Math.max(-maxBrake, Math.min(maxCatchup, phaseErrM * 1.8));
-      const effectiveSpeedMs = smoothSpeedMs > 0.03 ? Math.max(0, smoothSpeedMs + corrSpeedMs) : 0;
+      if (Math.abs(phaseErrM) > 18) {
+        // Immediate snap after returning from minimized/background tab so 3D rider never lags behind GPS/Mini-Map
+        this.visualDistanceM = extrapolatedTargetM;
+      } else {
+        // Gently steer velocity to close small phase error without ever halting or reversing
+        const maxBrake = smoothSpeedMs * 0.35;
+        const maxCatchup = smoothSpeedMs * 0.45 + 1.4;
+        const corrSpeedMs = Math.max(-maxBrake, Math.min(maxCatchup, phaseErrM * 1.8));
+        const effectiveSpeedMs = smoothSpeedMs > 0.03 ? Math.max(0, smoothSpeedMs + corrSpeedMs) : 0;
 
-      this.visualDistanceM += effectiveSpeedMs * dtSec;
+        this.visualDistanceM += effectiveSpeedMs * dtSec;
+      }
     } else {
       this.visualDistanceM = this.telemetry.distanceM;
     }
@@ -503,19 +577,20 @@ export class World3DEngine {
     this.road.updateChevrons(this.visualDistanceM, this.elapsedSec);
     this.env.updateCenter(riderX, riderY, riderZ);
 
-    // In Online Mode:
-    // - Peloton rooms (`peloton:*`) & Group Rides (`group:*`) are managed by server pack (`hasServerManagedPack`)
-    // - Free Ride / solo world rooms (`world:*`) & Offline sessions keep local AI bots active so the road
-    //   is ALWAYS lively with fellow riders, pacers & oncoming cyclists alongside any live online humans!
+    // In Online Mode, 100% of bots come directly from the Go server (WORLD_BOT_COUNT=1500 / RoboPacer).
+    // Local client-side bots (`this.bots`) are strictly DISABLED in Online Mode and ONLY used in Offline Mode!
     const onlineState = useOnlineStore.getState();
-    const inOnlineRoom = onlineState.sessionMode === 'online' && Boolean(onlineState.activeRoomId);
-    const hasServerManagedPack =
+    const isOnlineMode = onlineState.sessionMode === 'online';
+    const inOnlineRoom = isOnlineMode && Boolean(onlineState.activeRoomId);
+    const isOpenWorldRoom =
       inOnlineRoom &&
-      (onlineState.activeRoomId!.startsWith('peloton:') || onlineState.activeRoomId!.startsWith('group:'));
+      Boolean(onlineState.activeRoomId?.startsWith('world:')) &&
+      Boolean(this.road.isCanonicalBandung);
     const hasLiveFeed =
       inOnlineRoom &&
       onlineState.wsState === 'connected' &&
       (onlineState.onlineBots.length > 0 || onlineState.onlineRiders.length > 0);
+    const openWorldOrigin = isOpenWorldRoom ? this.road.worldOrigin : undefined;
 
     if (this.remoteRiders) {
       if (hasLiveFeed) {
@@ -544,11 +619,21 @@ export class World3DEngine {
         isNight: this.config.timeOfDay === 'night',
         windHeadwindMs: onlineState.liveAero.headwindMs,
         windCrosswindMs: onlineState.liveAero.crosswindMs,
+        openWorldGps: openWorldOrigin
+          ? {
+              enabled: true,
+              origin: openWorldOrigin,
+              playerX: riderX,
+              playerY: riderY,
+              playerZ: riderZ,
+              playerElevationM: frame.elevationM,
+            }
+          : null,
       });
     }
 
+    const showLocalBots = !isOnlineMode;
     if (this.bots) {
-      const showLocalBots = !hasServerManagedPack;
       this.bots.group.visible = showLocalBots;
       if (showLocalBots) {
         this.bots.update({
@@ -560,92 +645,96 @@ export class World3DEngine {
           road: this.road,
         });
       }
+    }
 
-      // Emit nearby riders snapshot at ~2 Hz for HUD leaderboard without React churn
-      if (this.onNearbyRiders && this.elapsedSec - this.lastNearbyEmitSec >= 0.45) {
-        this.lastNearbyEmitSec = this.elapsedSec;
-        if (inOnlineRoom) {
-          const totalM = this.road.totalDistanceM;
-          const isLoop = this.road.loopable;
-          const wrapDelta = (targetM: number) => {
-            let d = targetM - this.visualDistanceM;
-            if (isLoop && totalM > 1) {
-              const half = totalM * 0.5;
-              d = (((d + half) % totalM) + totalM) % totalM - half;
-            }
-            return d;
-          };
-          const localBotEntries = showLocalBots
-            ? this.bots
-                .getNearbyRiders({
-                  name: this.config.riderName || 'You',
-                  distanceM: this.visualDistanceM,
-                  speedKmh: this.smoothSpeedKmh,
-                  powerW: this.smoothPowerW,
-                  weightKg: this.config.weightKg ?? 70,
-                  jerseyColor: this.config.jerseyColor,
-                })
-                .filter((entry) => !entry.isPlayer)
-            : [];
-          const merged: NearbyRiderEntry[] = [
-            {
-              id: 'player',
-              name: this.config.riderName || 'You',
-              role: 'player' as const,
-              isPlayer: true,
-              deltaM: 0,
-              gapSec: 0,
-              wPerKg: this.smoothPowerW / Math.max(35, this.config.weightKg ?? 70),
-              jerseyColor: this.config.jerseyColor,
-            },
-            ...localBotEntries,
-            ...(hasLiveFeed
-              ? [
-                  ...onlineState.onlineBots.map((b) => {
-                    const dm = wrapDelta(b.d);
+    // Emit nearby riders snapshot at ~2 Hz for HUD leaderboard without React churn
+    if (this.onNearbyRiders && this.elapsedSec - this.lastNearbyEmitSec >= 0.45) {
+      this.lastNearbyEmitSec = this.elapsedSec;
+      if (isOnlineMode) {
+        const totalM = this.road.totalDistanceM;
+        const isLoop = this.road.loopable;
+        const wrapDelta = (targetM: number) => {
+          let d = targetM - this.visualDistanceM;
+          if (isLoop && totalM > 1) {
+            const half = totalM * 0.5;
+            d = (((d + half) % totalM) + totalM) % totalM - half;
+          }
+          return d;
+        };
+        const computeSignedDeltaM = (
+          targetDistM: number,
+          lat?: number,
+          lon?: number,
+          ele?: number,
+        ): number => {
+          if (openWorldOrigin && lat !== undefined && lon !== undefined && (lat !== 0 || lon !== 0)) {
+            const wp = gpsToWorld3D(lat, lon, ele ?? frame.elevationM, openWorldOrigin);
+            const dx = wp.x - riderX;
+            const dz = wp.z - riderZ;
+            const horizDist = Math.hypot(dx, dz);
+            const along = dx * frame.tangent.x + dz * frame.tangent.z;
+            return along >= 0 ? horizDist : -horizDist;
+          }
+          return wrapDelta(targetDistM);
+        };
+        const merged: NearbyRiderEntry[] = [
+          {
+            id: 'player',
+            name: this.config.riderName || 'You',
+            role: 'player' as const,
+            isPlayer: true,
+            deltaM: 0,
+            gapSec: 0,
+            wPerKg: this.smoothPowerW / Math.max(35, this.config.weightKg ?? 70),
+            jerseyColor: this.config.jerseyColor,
+          },
+          ...(hasLiveFeed
+            ? [
+                ...onlineState.onlineBots.map((b) => {
+                  const dm = computeSignedDeltaM(b.d, b.lat, b.lon, b.ele);
+                  return {
+                    id: b.uid,
+                    name: b.name,
+                    role: (b.role === 'pacer' ? 'pacer' : 'rider') as NearbyRiderEntry['role'],
+                    isPlayer: false,
+                    deltaM: Math.round(dm),
+                    gapSec: Number((dm / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1)),
+                    wPerKg: b.wkg,
+                    jerseyColor: b.jersey,
+                  };
+                }),
+                ...onlineState.onlineRiders
+                  .filter((r) => r.uid !== onlineState.user?.id)
+                  .map((r) => {
+                    const dm = computeSignedDeltaM(r.d, r.lat, r.lon, r.ele);
                     return {
-                      id: b.uid,
-                      name: b.name,
-                      role: (b.role === 'pacer' ? 'pacer' : 'rider') as NearbyRiderEntry['role'],
+                      id: r.uid,
+                      name: r.name,
+                      role: 'rider' as NearbyRiderEntry['role'],
                       isPlayer: false,
                       deltaM: Math.round(dm),
                       gapSec: Number((dm / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1)),
-                      wPerKg: b.wkg,
-                      jerseyColor: b.jersey,
+                      wPerKg: r.wkg,
+                      jerseyColor: r.jersey,
                     };
                   }),
-                  ...onlineState.onlineRiders
-                    .filter((r) => r.uid !== onlineState.user?.id)
-                    .map((r) => {
-                      const dm = wrapDelta(r.d);
-                      return {
-                        id: r.uid,
-                        name: r.name,
-                        role: 'rider' as NearbyRiderEntry['role'],
-                        isPlayer: false,
-                        deltaM: Math.round(dm),
-                        gapSec: Number((dm / Math.max(2, this.smoothSpeedKmh / 3.6)).toFixed(1)),
-                        wPerKg: r.wkg,
-                        jerseyColor: r.jersey,
-                      };
-                    }),
-                ]
-              : []),
-          ]
-            .sort((a, b) => b.deltaM - a.deltaM)
-            .slice(0, 12);
-          this.onNearbyRiders(merged);
-        } else {
-          const nearby = this.bots.getNearbyRiders({
-            name: this.config.riderName || 'You',
-            distanceM: this.visualDistanceM,
-            speedKmh: this.smoothSpeedKmh,
-            powerW: this.smoothPowerW,
-            weightKg: this.config.weightKg ?? 70,
-            jerseyColor: this.config.jerseyColor,
-          });
-          this.onNearbyRiders(nearby);
-        }
+              ]
+            : []),
+        ]
+          .sort((a, b) => Math.abs(a.deltaM) - Math.abs(b.deltaM))
+          .slice(0, 12)
+          .sort((a, b) => b.deltaM - a.deltaM);
+        this.onNearbyRiders(merged);
+      } else if (this.bots) {
+        const nearby = this.bots.getNearbyRiders({
+          name: this.config.riderName || 'You',
+          distanceM: this.visualDistanceM,
+          speedKmh: this.smoothSpeedKmh,
+          powerW: this.smoothPowerW,
+          weightKg: this.config.weightKg ?? 70,
+          jerseyColor: this.config.jerseyColor,
+        });
+        this.onNearbyRiders(nearby);
       }
     }
 

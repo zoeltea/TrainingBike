@@ -6,6 +6,7 @@ import {unpackAppearance} from '../garage/catalog';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
 import { computeRightHandedForwardBasis } from './kinematics';
 import type { Road3DVisual } from './routeTo3dSpline';
+import { gpsToWorld3D, headingDegToXZBasis, type WorldOriginSpec } from './worldOrigin';
 
 export interface UnifiedRemoteEntry {
   app?:number[];
@@ -21,7 +22,11 @@ export interface UnifiedRemoteEntry {
   laneOffsetM: number;
   jerseyColor: string;
   bikeColor: string;
-  /** Monotonic performance.now() timestamp when distanceM last changed (anchor for dead-reckoning) */
+  lat?: number;
+  lon?: number;
+  ele?: number;
+  hdg?: number;
+  /** Monotonic performance.now() timestamp when position last changed (anchor for dead-reckoning) */
   lastPosChangeMs: number;
   /** Monotonic performance.now() timestamp when rider was last present in a fresh WS batch */
   lastPacketSeenMs: number;
@@ -127,6 +132,10 @@ interface PooledRemoteActor {
   lastLabelKey: string;
   visualDistM: number;
   visualSpeedMs: number;
+  visualX: number;
+  visualY: number;
+  visualZ: number;
+  gpsPosReady: boolean;
   laneM: number;
   quatReady: boolean;
   active: boolean;
@@ -176,6 +185,15 @@ function drawBadgeSprite(
   tex.needsUpdate = true;
 }
 
+export interface OpenWorldGpsContext {
+  enabled: boolean;
+  origin: WorldOriginSpec;
+  playerX: number;
+  playerY: number;
+  playerZ: number;
+  playerElevationM: number;
+}
+
 export interface RemoteRiders3D {
   group: THREE.Group;
   syncFromServer: (
@@ -191,6 +209,7 @@ export interface RemoteRiders3D {
     isNight: boolean;
     windHeadwindMs: number;
     windCrosswindMs: number;
+    openWorldGps?: OpenWorldGpsContext | null;
   }) => void;
   setQuality: (q: GraphicsQuality) => void;
   getDraftCandidates: () => Array<{ id: string; distanceM: number; laneOffsetM: number; speedKmh: number }>;
@@ -287,6 +306,10 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         lastLabelKey: '',
         visualDistM: 0,
         visualSpeedMs: 0,
+        visualX: 0,
+        visualY: 0,
+        visualZ: 0,
+        gpsPosReady: false,
         laneM: 1.0,
         quatReady: false,
         active: false,
@@ -311,7 +334,11 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
       for (const b of bots) {
         seen.add(b.uid);
         const prev = entries.get(b.uid);
-        const posChanged = !prev || Math.abs(b.d - prev.distanceM) > 0.005 || b.v < 0.5;
+        const gpsMoved =
+          b.lat !== undefined &&
+          b.lon !== undefined &&
+          (!prev || prev.lat === undefined || Math.abs(b.lat - prev.lat) > 1e-6 || Math.abs(b.lon - prev.lon!) > 1e-6);
+        const posChanged = !prev || Math.abs(b.d - prev.distanceM) > 0.005 || gpsMoved || b.v < 0.5;
         entries.set(b.uid, {
           uid: b.uid, app:b.app,
           name: b.name,
@@ -325,6 +352,10 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           laneOffsetM: b.lane,
           jerseyColor: b.jersey,
           bikeColor: b.bike,
+          lat: b.lat,
+          lon: b.lon,
+          ele: b.ele,
+          hdg: b.hdg,
           lastPosChangeMs: posChanged ? recvMs : prev.lastPosChangeMs,
           lastPacketSeenMs: recvMs,
         });
@@ -335,8 +366,12 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         seen.add(h.uid);
         const prev = entries.get(h.uid);
         // Human clients send telemetry at ~1 Hz while Hub broadcasts at 4 Hz:
-        // preserve lastPosChangeMs when distance hasn't changed yet so dead-reckoning stays continuous!
-        const posChanged = !prev || Math.abs(h.d - prev.distanceM) > 0.005 || h.v < 0.5;
+        // preserve lastPosChangeMs when distance & GPS haven't changed yet so dead-reckoning stays continuous!
+        const gpsMoved =
+          h.lat !== undefined &&
+          h.lon !== undefined &&
+          (!prev || prev.lat === undefined || Math.abs(h.lat - prev.lat) > 1e-6 || Math.abs(h.lon - prev.lon!) > 1e-6);
+        const posChanged = !prev || Math.abs(h.d - prev.distanceM) > 0.005 || gpsMoved || h.v < 0.5;
         entries.set(h.uid, {
           uid: h.uid, app:h.app,
           name: h.name,
@@ -350,6 +385,10 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           laneOffsetM: h.lane,
           jerseyColor: h.jersey,
           bikeColor: h.bike,
+          lat: h.lat,
+          lon: h.lon,
+          ele: h.ele,
+          hdg: h.hdg,
           lastPosChangeMs: posChanged ? recvMs : prev.lastPosChangeMs,
           lastPacketSeenMs: recvMs,
         });
@@ -362,21 +401,28 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
       }
     },
 
-    update({ dtSec, road, playerDistanceM, isNight, windHeadwindMs, windCrosswindMs }) {
+    update({ dtSec, road, playerDistanceM, isNight, windHeadwindMs, windCrosswindMs, openWorldGps }) {
       const now = performance.now();
       for (const [k, v] of entries) {
         if (now - v.lastPacketSeenMs > 8000) {
           entries.delete(k);
         }
       }
+      const useGpsMode = Boolean(openWorldGps?.enabled);
+      const distMetricForSort = (e: UnifiedRemoteEntry): number => {
+        if (useGpsMode && openWorldGps && e.lat !== undefined && e.lon !== undefined) {
+          const p = gpsToWorld3D(e.lat, e.lon, e.ele ?? openWorldGps.playerElevationM, openWorldGps.origin);
+          return Math.hypot(p.x - openWorldGps.playerX, p.z - openWorldGps.playerZ);
+        }
+        return Math.abs(signedLoopDeltaM(e.distanceM, playerDistanceM, road.totalDistanceM, road.loopable));
+      };
+
       const sorted = Array.from(entries.values())
         .sort((a, b) => {
-          // Prioritize RoboPacer leader, then LIVE humans, then nearest riders to player
+          // Prioritize RoboPacer leader, then nearest riders to player (real GPS distance in open-world!)
           if (a.badge === 'PACER' && b.badge !== 'PACER') return -1;
           if (b.badge === 'PACER' && a.badge !== 'PACER') return 1;
-          const da = Math.abs(signedLoopDeltaM(a.distanceM, playerDistanceM, road.totalDistanceM, road.loopable));
-          const db = Math.abs(signedLoopDeltaM(b.distanceM, playerDistanceM, road.totalDistanceM, road.loopable));
-          return da - db;
+          return distMetricForSort(a) - distMetricForSort(b);
         })
         .slice(0, maxPool);
 
@@ -385,7 +431,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         actors[i].active = false;
       }
 
-      const shownLabels: Array<{ dist: number; lane: number }> = [];
+      const shownLabels: Array<{ x: number; z: number; dist: number; lane: number }> = [];
       let shownBotLabels = 0;
       frameTick++;
 
@@ -401,15 +447,14 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           actors[idx].uid = e.uid;
           actors[idx].visualDistM = e.distanceM;
           actors[idx].visualSpeedMs = Math.max(0, e.speedKmh / 3.6);
+          actors[idx].gpsPosReady = false;
           actors[idx].laneM = e.laneOffsetM;
           actors[idx].quatReady = false;
           actors[idx].shadowEnabled = false;
         }
         usedActors.add(idx);
         const actor = actors[idx];
-        const rawDistToPlayer = Math.abs(
-          signedLoopDeltaM(e.distanceM, playerDistanceM, road.totalDistanceM, road.loopable),
-        );
+        const rawDistToPlayer = distMetricForSort(e);
         const wantShadow = allowRemoteShadow && rawDistToPlayer <= 26;
         const key = [e.jerseyColor, e.bikeColor, e.app].join('|');
         if (actor.appearanceKey !== key) {
@@ -438,52 +483,132 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         }
         actor.active = true;
         actor.badge = e.badge;
-
-        // Smooth monotonic Phase-Locked Loop (PLL) dead-reckoning + loop-seam wrap safety
-        const pll = stepRemoteRiderDistancePLL({
-          visualDistM: actor.visualDistM,
-          visualSpeedMs: actor.visualSpeedMs,
-          serverDistM: e.distanceM,
-          serverSpeedKmh: e.speedKmh,
-          elapsedSincePosChangeSec: (now - e.lastPosChangeMs) / 1000,
-          dtSec,
-          totalDistanceM: road.totalDistanceM,
-          loopable: road.loopable,
-        });
-        actor.visualDistM = pll.visualDistM;
-        actor.visualSpeedMs = pll.visualSpeedMs;
-        if (pll.hardSnapped) {
-          actor.quatReady = false;
-        }
         actor.laneM += (e.laneOffsetM - actor.laneM) * (1 - Math.exp(-3.5 * dtSec));
 
-        const frame = road.sampleFrame(actor.visualDistM);
-        actor.rig.root.visible = true;
-        actor.rig.root.position.set(
-          frame.position.x + frame.right.x * actor.laneM,
-          frame.position.y + frame.right.y * actor.laneM,
-          frame.position.z + frame.right.z * actor.laneM,
-        );
+        let distToPlayer = rawDistToPlayer;
+        let bankRad = 0;
 
-        const basis = computeRightHandedForwardBasis(frame);
-        vRight.set(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z);
-        vUp.set(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z);
-        vFwd.set(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z);
-        mBasis.makeBasis(vRight, vUp, vFwd);
-        targetQuat.setFromRotationMatrix(mBasis);
-        if (!actor.quatReady) {
-          actor.rig.root.quaternion.copy(targetQuat);
-          actor.quatReady = true;
+        if (useGpsMode && openWorldGps && e.lat !== undefined && e.lon !== undefined) {
+          // Open-World Real GPS 3D Projection + 2D Vector Dead-Reckoning (works regardless of start hub!)
+          const hdg = e.hdg ?? 0;
+          const basis2d = headingDegToXZBasis(hdg);
+          const rawSpeedMs = Math.max(0, e.speedKmh / 3.6);
+          actor.visualSpeedMs += (rawSpeedMs - actor.visualSpeedMs) * (1 - Math.exp(-5.0 * dtSec));
+          const elapsedSec = Math.min(2.2, Math.max(0, (now - e.lastPosChangeMs) / 1000));
+          const baseWorld = gpsToWorld3D(
+            e.lat,
+            e.lon,
+            e.ele ?? openWorldGps.playerElevationM,
+            openWorldGps.origin,
+          );
+          const extraM = rawSpeedMs * elapsedSec;
+          const targetX = baseWorld.x + basis2d.fx * extraM + basis2d.rx * actor.laneM;
+          const targetZ = baseWorld.z + basis2d.fz * extraM + basis2d.rz * actor.laneM;
+          const gradeSlope = (e.gradePct || 0) / 100;
+          const targetY = baseWorld.y + extraM * gradeSlope * openWorldGps.origin.eleScale;
+
+          if (
+            !actor.gpsPosReady ||
+            Math.hypot(targetX - actor.visualX, targetZ - actor.visualZ) > 45
+          ) {
+            actor.visualX = targetX;
+            actor.visualY = targetY;
+            actor.visualZ = targetZ;
+            actor.gpsPosReady = true;
+            actor.quatReady = false;
+          } else {
+            const alpha = 1 - Math.exp(-8.5 * dtSec);
+            actor.visualX += (targetX - actor.visualX) * alpha;
+            actor.visualY += (targetY - actor.visualY) * alpha;
+            actor.visualZ += (targetZ - actor.visualZ) * alpha;
+          }
+
+          actor.rig.root.visible = true;
+          actor.rig.root.position.set(actor.visualX, actor.visualY, actor.visualZ);
+
+          // Orthonormal right-handed 3D basis from real compass heading + grade slope
+          const slopeY = Math.max(-0.28, Math.min(0.28, gradeSlope * openWorldGps.origin.eleScale));
+          const tLen = Math.hypot(basis2d.fx, slopeY, basis2d.fz) || 1;
+          const tangent = { x: basis2d.fx / tLen, y: slopeY / tLen, z: basis2d.fz / tLen };
+          const right = { x: basis2d.rx, y: 0, z: basis2d.rz };
+          const up = {
+            x: right.y * tangent.z - right.z * tangent.y,
+            y: right.z * tangent.x - right.x * tangent.z,
+            z: right.x * tangent.y - right.y * tangent.x,
+          };
+          const basis = computeRightHandedForwardBasis({
+            position: { x: actor.visualX, y: actor.visualY, z: actor.visualZ },
+            tangent,
+            right,
+            up,
+            gradePct: e.gradePct,
+            elevationM: e.ele ?? openWorldGps.playerElevationM,
+          });
+          vRight.set(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z);
+          vUp.set(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z);
+          vFwd.set(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z);
+          mBasis.makeBasis(vRight, vUp, vFwd);
+          targetQuat.setFromRotationMatrix(mBasis);
+          if (!actor.quatReady) {
+            actor.rig.root.quaternion.copy(targetQuat);
+            actor.quatReady = true;
+          } else {
+            actor.rig.root.quaternion.slerp(targetQuat, 1 - Math.exp(-10 * dtSec));
+          }
+          distToPlayer = Math.hypot(
+            actor.visualX - openWorldGps.playerX,
+            actor.visualZ - openWorldGps.playerZ,
+          );
         } else {
-          actor.rig.root.quaternion.slerp(targetQuat, 1 - Math.exp(-10 * dtSec));
+          // Fixed-Route 1D Phase-Locked Loop (Peloton / Group Ride / Fixed World Route)
+          const pll = stepRemoteRiderDistancePLL({
+            visualDistM: actor.visualDistM,
+            visualSpeedMs: actor.visualSpeedMs,
+            serverDistM: e.distanceM,
+            serverSpeedKmh: e.speedKmh,
+            elapsedSincePosChangeSec: (now - e.lastPosChangeMs) / 1000,
+            dtSec,
+            totalDistanceM: road.totalDistanceM,
+            loopable: road.loopable,
+          });
+          actor.visualDistM = pll.visualDistM;
+          actor.visualSpeedMs = pll.visualSpeedMs;
+          if (pll.hardSnapped) {
+            actor.quatReady = false;
+          }
+
+          const frame = road.sampleFrame(actor.visualDistM);
+          actor.visualX = frame.position.x + frame.right.x * actor.laneM;
+          actor.visualY = frame.position.y + frame.right.y * actor.laneM;
+          actor.visualZ = frame.position.z + frame.right.z * actor.laneM;
+          actor.rig.root.visible = true;
+          actor.rig.root.position.set(actor.visualX, actor.visualY, actor.visualZ);
+
+          const basis = computeRightHandedForwardBasis(frame);
+          vRight.set(basis.xAxis.x, basis.xAxis.y, basis.xAxis.z);
+          vUp.set(basis.yAxis.x, basis.yAxis.y, basis.yAxis.z);
+          vFwd.set(basis.zAxis.x, basis.zAxis.y, basis.zAxis.z);
+          mBasis.makeBasis(vRight, vUp, vFwd);
+          targetQuat.setFromRotationMatrix(mBasis);
+          if (!actor.quatReady) {
+            actor.rig.root.quaternion.copy(targetQuat);
+            actor.quatReady = true;
+          } else {
+            actor.rig.root.quaternion.slerp(targetQuat, 1 - Math.exp(-10 * dtSec));
+          }
+          distToPlayer = Math.abs(
+            signedLoopDeltaM(actor.visualDistM, playerDistanceM, road.totalDistanceM, road.loopable),
+          );
+          bankRad = bankAngle(
+            road.sampleFrame(actor.visualDistM - 5).tangent,
+            road.sampleFrame(actor.visualDistM + 5).tangent,
+            e.speedKmh,
+          );
         }
 
         // 2-tier LOD + smooth opacity fade-out when packets go stale (4s..8s on disconnect)
         const ageMs = now - e.lastPacketSeenMs;
         const fadeAlpha = ageMs <= 4000 ? 1 : Math.max(0, 1 - (ageMs - 4000) / 4000);
-        const distToPlayer = Math.abs(
-          signedLoopDeltaM(actor.visualDistM, playerDistanceM, road.totalDistanceM, road.loopable),
-        );
 
         // Anti-overlap nameplate policy: always show RoboPacer (elevated above pack),
         // show LIVE humans cleanly, and limit escort bot pills to nearest 3 within 24m without collision
@@ -493,31 +618,25 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
             showLabel = distToPlayer < 95;
             actor.label.scale.set(1.72, 0.44, 1);
             actor.label.position.set(0, 2.52, 0);
-          } else if (e.badge === 'LIVE') {
+          } else if (e.badge === 'LIVE' || e.badge === 'SIM') {
             const collides =
               distToPlayer > 14 &&
-              shownLabels.some(
-                (s) =>
-                  Math.abs(signedLoopDeltaM(actor.visualDistM, s.dist, road.totalDistanceM, road.loopable)) < 3.2 &&
-                  Math.abs(actor.laneM - s.lane) < 0.95,
-              );
-            showLabel = distToPlayer < 65 && !collides;
+              shownLabels.some((s) => Math.hypot(actor.visualX - s.x, actor.visualZ - s.z) < 3.2);
+            showLabel = distToPlayer < 75 && !collides;
             actor.label.scale.set(1.5, 0.39, 1);
             actor.label.position.set(0, 2.24, 0);
           } else {
             const collides = shownLabels.some(
-              (s) =>
-                Math.abs(signedLoopDeltaM(actor.visualDistM, s.dist, road.totalDistanceM, road.loopable)) < 4.2 &&
-                Math.abs(actor.laneM - s.lane) < 1.35,
+              (s) => Math.hypot(actor.visualX - s.x, actor.visualZ - s.z) < 4.2,
             );
-            showLabel = distToPlayer < 24 && shownBotLabels < 3 && !collides;
+            showLabel = distToPlayer < 26 && shownBotLabels < 3 && !collides;
             actor.label.scale.set(1.32, 0.34, 1);
             actor.label.position.set(0, actor.laneM > 1.15 ? 2.22 : 2.02, 0);
             if (showLabel) shownBotLabels++;
           }
         }
         if (showLabel) {
-          shownLabels.push({ dist: actor.visualDistM, lane: actor.laneM });
+          shownLabels.push({ x: actor.visualX, z: actor.visualZ, dist: actor.visualDistM, lane: actor.laneM });
         }
 
         actor.label.visible = showLabel;
@@ -541,11 +660,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         if (distToPlayer <= 48 || ((frameTick + idx) & 1) === 0) {
           const animDt = distToPlayer <= 48 ? dtSec : dtSec * 2;
           actor.rig.update({
-            bank: bankAngle(
-              road.sampleFrame(actor.visualDistM - 5).tangent,
-              road.sampleFrame(actor.visualDistM + 5).tangent,
-              e.speedKmh,
-            ),
+            bank: bankRad,
             dtSec: animDt,
             cadenceRpm: e.cadenceRpm,
             speedKmh: actor.visualSpeedMs * 3.6,

@@ -52,6 +52,7 @@ type GroupRoomConfig struct {
 
 const (
 	MaxNearbyHumanRiders = 36   // 8 permanent peloton bots + 36 nearest humans = 44 max 3D avatars
+	MaxNearbyWorldBots   = 20   // Cap per-client AOI open-world server bots (~6 KB JSON/frame even with 1,500+ total bots!)
 	SpatialRadiusM       = 1500 // ±1.5 km detailed 3D visibility window
 	BroadcastTickMs      = 250
 )
@@ -73,6 +74,13 @@ func newRoom(id string) *Room {
 	}
 }
 
+type WorldBotsProvider interface {
+	UpdateTick(now time.Time)
+	TotalBots() int
+	GetWorldBotsNear(roomID string, lat, lon, radiusM float64, maxCount int) []peloton.BotSnapshot
+	GetAllWorldBots(roomID string) []peloton.BotSnapshot
+}
+
 // Hub manages all WebSocket rooms in memory without Redis (fast & < 100MB for 1,000+ riders).
 type Hub struct {
 	mu             sync.RWMutex
@@ -80,10 +88,31 @@ type Hub struct {
 	groupConfigs   map[string]GroupRoomConfig
 	totalHumans    atomic.Int64
 	pelotons       *peloton.Manager
+	worldBots      WorldBotsProvider
 	allowedOrigins []string
 	startTime      time.Time
 	stopCh         chan struct{}
 	onGroupReady   func(groupCode, userID string, ready bool)
+}
+
+func isOpenWorldRoom(roomID string) bool {
+	return strings.HasPrefix(roomID, "world:")
+}
+
+func haversineMeters(lat1, lon1, lat2, lon2 float64) float64 {
+	const earthR = 6371000.0
+	const deg2rad = math.Pi / 180.0
+	dLat := (lat2 - lat1) * deg2rad
+	dLon := (lon2 - lon1) * deg2rad
+	a := math.Sin(dLat*0.5)*math.Sin(dLat*0.5) +
+		math.Cos(lat1*deg2rad)*math.Cos(lat2*deg2rad)*math.Sin(dLon*0.5)*math.Sin(dLon*0.5)
+	if a < 0 {
+		a = 0
+	}
+	if a > 1 {
+		a = 1
+	}
+	return 2 * earthR * math.Atan2(math.Sqrt(a), math.Sqrt(1-a))
 }
 
 func NewHub(allowedOrigins []string) *Hub {
@@ -112,6 +141,10 @@ func (h *Hub) getGroupRoomConfig(roomID string) (GroupRoomConfig, bool) {
 
 func (h *Hub) AttachPelotons(pm *peloton.Manager) {
 	h.pelotons = pm
+}
+
+func (h *Hub) AttachWorldBots(wb WorldBotsProvider) {
+	h.worldBots = wb
 }
 
 func (h *Hub) SetGroupReadyHook(fn func(groupCode, userID string, ready bool)) {
@@ -292,6 +325,9 @@ func (h *Hub) HandleConnection(w http.ResponseWriter, r *http.Request, uid, disp
 		} else {
 			routeID := strings.TrimPrefix(roomID, "world:")
 			wind = h.pelotons.GetWorldWind(routeID)
+			if isOpenWorldRoom(roomID) && h.worldBots != nil {
+				botCount = h.worldBots.TotalBots()
+			}
 		}
 	}
 	if wb, err := json.Marshal(WelcomeMsg{
@@ -377,6 +413,7 @@ func (h *Hub) broadcastAll(now time.Time) {
 
 	srvTs := now.UnixMilli()
 	nowSec := now.Unix()
+	worldBotsTicked := false
 
 	for _, room := range rooms {
 		room.mu.RLock()
@@ -397,6 +434,7 @@ func (h *Hub) broadcastAll(now time.Time) {
 		var wind peloton.WindState
 		keepTogether := false
 		groupAvgSpeedKmh := 0.0
+		openWorld := isOpenWorldRoom(room.ID)
 
 		if gcfg, isGroup := h.getGroupRoomConfig(room.ID); isGroup {
 			wind = peloton.ComputeDynamicWind(gcfg.WindSpeedKmh, gcfg.WindFromDeg, "custom", now.Sub(h.startTime).Seconds())
@@ -420,11 +458,95 @@ func (h *Hub) broadcastAll(now time.Time) {
 				wind = rw
 			} else {
 				wind = h.pelotons.GetWorldWind(strings.TrimPrefix(room.ID, "world:"))
+				if openWorld && h.worldBots != nil && !worldBotsTicked {
+					// Pre-compute ALL 1,500+ Bandung bots ONCE per 4 Hz server tick!
+					h.worldBots.UpdateTick(now)
+					worldBotsTicked = true
+				}
 			}
 		}
 
-		// Fast path: when room has <= MaxNearbyHumanRiders, serialize ONCE for the entire room!
-		if nClients <= MaxNearbyHumanRiders {
+		if openWorld {
+			// Open-World 2D Spatial AOI Grid (500m x 500m cells using WGS84 lat/lon)
+			// ALWAYS filter per-client for open-world rooms so even with WORLD_BOT_COUNT=1500
+			// and 1,000+ simultaneous humans, each rider receives ONLY <=20 nearby bots + <=36 nearby humans (~6 KB/frame)!
+			totalWorldBots := 0
+			if h.worldBots != nil {
+				totalWorldBots = h.worldBots.TotalBots()
+			}
+			type gridKey struct{ gx, gy int }
+			var grid map[gridKey][]int
+			if nClients > MaxNearbyHumanRiders {
+				grid = make(map[gridKey][]int, nClients)
+				for i, s := range snaps {
+					if s.Lat == 0 && s.Lon == 0 {
+						continue
+					}
+					k := gridKey{gx: int(math.Floor(s.Lon * 222.0)), gy: int(math.Floor(s.Lat * 222.0))}
+					grid[k] = append(grid[k], i)
+				}
+			}
+
+			type distItem struct {
+				idx  int
+				dist float64
+			}
+			for i, c := range clients {
+				my := snaps[i]
+				var near []RiderSnapshot
+				if nClients <= MaxNearbyHumanRiders {
+					near = snaps
+				} else {
+					cands := make([]distItem, 0, 48)
+					if my.Lat != 0 || my.Lon != 0 {
+						cgx := int(math.Floor(my.Lon * 222.0))
+						cgy := int(math.Floor(my.Lat * 222.0))
+						for dx := -3; dx <= 3; dx++ {
+							for dy := -3; dy <= 3; dy++ {
+								for _, j := range grid[gridKey{gx: cgx + dx, gy: cgy + dy}] {
+									if i == j {
+										continue
+									}
+									d := haversineMeters(my.Lat, my.Lon, snaps[j].Lat, snaps[j].Lon)
+									if d <= SpatialRadiusM {
+										cands = append(cands, distItem{idx: j, dist: d})
+									}
+								}
+							}
+						}
+					}
+					sort.Slice(cands, func(a, b int) bool { return cands[a].dist < cands[b].dist })
+					if len(cands) > MaxNearbyHumanRiders-1 {
+						cands = cands[:MaxNearbyHumanRiders-1]
+					}
+					near = make([]RiderSnapshot, 0, len(cands)+1)
+					near = append(near, my)
+					for _, item := range cands {
+						near = append(near, snaps[item.idx])
+					}
+				}
+
+				var nearBots []peloton.BotSnapshot
+				if h.worldBots != nil && totalWorldBots > 0 {
+					nearBots = h.worldBots.GetWorldBotsNear(room.ID, my.Lat, my.Lon, SpatialRadiusM, MaxNearbyWorldBots)
+				}
+				payload, err := marshalPooled(BatchMsg{
+					Type:             "batch",
+					ServerTs:         srvTs,
+					TotalHumans:      nClients,
+					BotCount:         totalWorldBots,
+					Wind:             wind,
+					KeepTogether:     false,
+					GroupAvgSpeedKmh: 0,
+					Bots:             nearBots,
+					Riders:           near,
+				})
+				if err == nil {
+					c.Enqueue(payload)
+				}
+			}
+		} else if nClients <= MaxNearbyHumanRiders {
+			// Fast path for Peloton & Group rooms when <= 36 humans: serialize ONCE for the entire room!
 			msg := BatchMsg{
 				Type:             "batch",
 				ServerTs:         srvTs,
@@ -443,7 +565,7 @@ func (h *Hub) broadcastAll(now time.Time) {
 				}
 			}
 		} else {
-			// Spatial interest filtering: keep ALL 8 bots + up to 36 nearest riders within +-1.5 km
+			// Fixed-route 1D spatial interest filtering: keep ALL 8 bots + up to 36 nearest riders within +-1.5 km
 			type distItem struct {
 				idx  int
 				dist float64
@@ -486,8 +608,8 @@ func (h *Hub) broadcastAll(now time.Time) {
 			}
 		}
 
-		// Periodically (every 5s) emit compact map dots for global minimap awareness
-		if nowSec-room.lastDotSec >= 5 {
+		// Periodically (every 2s) emit compact map dots for global minimap awareness
+		if nowSec-room.lastDotSec >= 2 {
 			room.lastDotSec = nowSec
 			dots := make([][]any, 0, len(snaps))
 			for _, s := range snaps {

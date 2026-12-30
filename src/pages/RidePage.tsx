@@ -27,7 +27,7 @@ import { evaluateWorkoutAtTime, flattenWorkoutBlocks } from '../core/workout/eng
 import { getRouteStateAtDistance } from '../core/physics';
 import { getHrZoneForBpm, getPowerZoneForWatts } from '../core/zones';
 import { getGradientTheme } from '../core/world3d/gradientTheme';
-import { getOutgoingJunctionChoices } from '../core/routes/openMapGraph';
+import { getUpcomingFreeRideJunction } from '../core/routes/openMapGraph';
 import { WorkoutChart } from '../components/WorkoutChart';
 import { ElevationChart } from '../components/ElevationChart';
 import { RouteMapView } from '../components/RouteMapView';
@@ -113,19 +113,18 @@ export function RidePage() {
     [activeRoute, telemetry.distanceM],
   );
 
-  const junctionChoices = useMemo(() => {
-    if (rideMode !== 'freeride' || !freeRideMeta?.currentEndNodeId) return [];
-    return getOutgoingJunctionChoices(
-      freeRideMeta.currentEndNodeId,
-      freeRideMeta.prevNodeId,
+  const upcomingJunction = useMemo(() => {
+    if (rideMode !== 'freeride' || !freeRideMeta) return null;
+    return getUpcomingFreeRideJunction(
+      freeRideMeta,
+      telemetry.distanceM,
       routeState?.headingDeg ?? 0,
     );
-  }, [rideMode, freeRideMeta, routeState?.headingDeg]);
+  }, [rideMode, freeRideMeta, telemetry.distanceM, routeState?.headingDeg]);
 
-  const remainingToJunctionM =
-    rideMode === 'freeride' && activeRoute
-      ? Math.max(0, Math.round(activeRoute.totalDistanceM - telemetry.distanceM))
-      : null;
+  const junctionChoices = upcomingJunction?.choices ?? [];
+  const remainingToJunctionM = upcomingJunction?.remainingM ?? null;
+  const upcomingJunctionName = upcomingJunction?.nodeName ?? null;
 
   const gradeTheme = getGradientTheme(routeState?.gradePct ?? telemetry.gradePct);
 
@@ -314,6 +313,37 @@ export function RidePage() {
       )}
 
       {/* === IMMERSIVE 3D WORLD VIEW === */}
+      {cockpitView === '3d' && (!activeRoute || !routeState) && (
+        <div className="p-10 rounded-xl bg-[#131518] border border-dashed border-white/15 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-[#1a1d22] border border-white/10 flex items-center justify-center mx-auto">
+            <Mountain className="w-6 h-6 text-[#f05423]" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h3 className="text-base font-semibold text-[#f4f4f2]">Belum Ada Rute SIM Terpilih</h3>
+            <p className="text-xs text-[#8c919a]">
+              Daftar Simulasi Rute saat ini masih kosong. Buat rute baru di tab Simulasi Rute, atau langsung gowes dengan Free Ride Open Map.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2">
+            <button
+              onClick={() => setActiveTab('routes')}
+              className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Mountain className="w-3.5 h-3.5" /> Buka Simulasi Rute
+            </button>
+            <button
+              onClick={() => {
+                setRideMode('freeride');
+                setOpenMapVisible(true);
+              }}
+              className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Globe className="w-3.5 h-3.5 text-[#f05423]" /> Buka Free Ride Open Map
+            </button>
+          </div>
+        </div>
+      )}
+
       {cockpitView === '3d' && activeRoute && routeState && (
         <ImmersiveCockpit3D
           profile={profile}
@@ -332,6 +362,7 @@ export function RidePage() {
           cameraMode={cameraMode}
           junctionChoices={junctionChoices}
           remainingToJunctionM={remainingToJunctionM}
+          junctionName={upcomingJunctionName}
           onChangeCamera={setCameraMode}
           onChangeTimeOfDay={(worldTimeOfDay) => void updateProfile({ worldTimeOfDay })}
           onChangeQuality={(graphicsQuality) => void updateProfile({ graphicsQuality })}
@@ -341,7 +372,9 @@ export function RidePage() {
           onSkipBlock={skipWorkoutBlock}
           onOpenMap={() => setOpenMapVisible(true)}
           onUTurn={triggerUTurn}
-          onChooseJunction={chooseFreeRideJunction}
+          onChooseJunction={(toId) =>
+            chooseFreeRideJunction(toId, upcomingJunction?.nodeId, upcomingJunction?.distanceM)
+          }
           onStartRide={startRide}
           onPauseRide={pauseRide}
           onResumeRide={resumeRide}

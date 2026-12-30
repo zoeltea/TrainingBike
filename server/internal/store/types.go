@@ -138,6 +138,22 @@ type GroupRide struct {
 	Members       []GroupRideMember `json:"members"`
 }
 
+type WorldCustomProp struct {
+	ID        string    `json:"id"`
+	WorldID   string    `json:"worldId"`
+	ChunkKey  string    `json:"chunkKey"`
+	AssetID   string    `json:"assetId"`
+	Lat       float64   `json:"lat"`
+	Lon       float64   `json:"lon"`
+	EleM      float64   `json:"eleM"`
+	YawDeg    float64   `json:"yawDeg"`
+	Scale     float64   `json:"scale"`
+	LOD       int       `json:"lod"`
+	Label     string    `json:"label,omitempty"`
+	Active    bool      `json:"active"`
+	UpdatedAt time.Time `json:"updatedAt"`
+}
+
 type Segment struct {
 	ID             string  `json:"id"`
 	RouteID        string  `json:"routeId"`

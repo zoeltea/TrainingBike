@@ -208,6 +208,10 @@ export function RoutesPage() {
   };
 
   const handleExportAllTbMap = () => {
+    if (routes.length === 0) {
+      showToast('Belum ada rute untuk diekspor.', 'info');
+      return;
+    }
     const json = exportRoutesToTbMap(routes);
     downloadText(`trainingbike_routes_${Date.now()}.tbmap`, json);
     showToast(`Paket peta (${routes.length} rute) diekspor ke .tbmap.`, 'success');
@@ -603,28 +607,65 @@ export function RoutesPage() {
         </form>
       )}
 
-      {/* Route Cards Grid */}
-      <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-        {routes.map((route) => {
-          const hasGps = route.points.some((p) => p.lat !== undefined && p.lon !== undefined);
-          const isCaching = cachingRouteId === route.id;
-          return (
-            <div
-              key={route.id}
-              className="p-5 rounded-xl bg-[#131518] border border-white/[0.08] hover:border-white/20 transition-colors flex flex-col justify-between gap-4"
+      {/* Route Cards Grid (or Clean Empty State from 0) */}
+      {routes.length === 0 ? (
+        <div className="p-10 rounded-xl bg-[#131518] border border-dashed border-white/15 text-center space-y-4">
+          <div className="w-12 h-12 rounded-xl bg-[#1a1d22] border border-white/10 flex items-center justify-center mx-auto">
+            <MapPin className="w-6 h-6 text-[#f05423]" />
+          </div>
+          <div className="space-y-1 max-w-md mx-auto">
+            <h3 className="text-base font-semibold text-[#f4f4f2]">
+              Daftar Simulasi Rute Masih Kosong (0 Rute)
+            </h3>
+            <p className="text-xs text-[#8c919a]">
+              Daftar simulasi rute sudah dibersihkan dari nol. Anda dapat membuat rute baru, mengimpor file GPX / .tbmap, atau langsung menjelajah dengan Free Ride Open Map.
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+            <button
+              onClick={() => setShowBuilder(true)}
+              className="px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center gap-1.5 cursor-pointer"
             >
-              <div className="space-y-3">
-                <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#8c919a]">
-                      <span className="text-[#f05423]">{route.isPreset ? 'Preset' : 'Custom GPX'}</span>
-                      {hasGps ? ' · Real GPS + 3D' : ''}
-                      {route.loopable ? ' · Loop' : ''}
+              <Plus className="w-3.5 h-3.5" /> Buat Simulasi Rute Baru
+            </button>
+            <button
+              onClick={() => gpxInputRef.current?.click()}
+              className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Upload className="w-3.5 h-3.5" /> Import GPX
+            </button>
+            <button
+              onClick={() => {
+                startFreeRideFromNode('rshs', 'lembang');
+                setActiveTab('ride');
+              }}
+              className="px-3.5 py-2 rounded-lg bg-[#1a1d22] hover:bg-[#23272f] border border-white/10 text-[#f4f4f2] text-xs font-medium inline-flex items-center gap-1.5 cursor-pointer"
+            >
+              <Compass className="w-3.5 h-3.5 text-[#f05423]" /> Free Ride Open Map
+            </button>
+          </div>
+        </div>
+      ) : (
+        <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+          {routes.map((route) => {
+            const hasGps = route.points.some((p) => p.lat !== undefined && p.lon !== undefined);
+            const isCaching = cachingRouteId === route.id;
+            return (
+              <div
+                key={route.id}
+                className="p-5 rounded-xl bg-[#131518] border border-white/[0.08] hover:border-white/20 transition-colors flex flex-col justify-between gap-4"
+              >
+                <div className="space-y-3">
+                  <div className="flex items-start justify-between gap-3">
+                    <div>
+                      <div className="text-[10px] font-mono uppercase tracking-[0.12em] text-[#8c919a]">
+                        <span className="text-[#f05423]">{route.isPreset ? 'Peloton Track' : 'Custom Route'}</span>
+                        {hasGps ? ' · Real GPS + 3D' : ''}
+                        {route.loopable ? ' · Loop' : ''}
+                      </div>
+                      <h3 className="font-semibold text-[#f4f4f2] text-lg mt-0.5">{route.name}</h3>
                     </div>
-                    <h3 className="font-semibold text-[#f4f4f2] text-lg mt-0.5">{route.name}</h3>
-                  </div>
 
-                  {!route.isPreset && (
                     <button
                       onClick={() => void deleteRoute(route.id)}
                       className="p-2 rounded-lg hover:bg-rose-500/10 text-[#8c919a] hover:text-rose-400 cursor-pointer"
@@ -632,8 +673,7 @@ export function RoutesPage() {
                     >
                       <Trash2 className="w-4 h-4" />
                     </button>
-                  )}
-                </div>
+                  </div>
 
                 {hasGps && <RouteMapView route={route} height={155} compact isOnline={isOnline} />}
                 <details className="text-sm text-[#f4f4f2]">
@@ -718,6 +758,7 @@ export function RoutesPage() {
           );
         })}
       </div>
+      )}
     </div>
   );
 }

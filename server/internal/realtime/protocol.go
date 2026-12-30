@@ -23,6 +23,7 @@ type ClientMsg struct {
 	Draft    float64 `json:"draft,omitempty"`
 	Lat      float64 `json:"lat,omitempty"`
 	Lon      float64 `json:"lon,omitempty"`
+	EleM     float64 `json:"ele,omitempty"`
 	Heading  float64 `json:"hdg,omitempty"`
 	ClientTs int64   `json:"ts,omitempty"`
 	// Social / Group fields
@@ -50,6 +51,7 @@ type RiderSnapshot struct {
 	Bike     string                     `json:"bike"`
 	Lat      float64                    `json:"lat,omitempty"`
 	Lon      float64                    `json:"lon,omitempty"`
+	EleM     float64                    `json:"ele,omitempty"`
 	Heading  float64                    `json:"hdg,omitempty"`
 	Emote    string                     `json:"emote,omitempty"`
 }

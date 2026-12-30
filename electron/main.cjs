@@ -1,4 +1,4 @@
-const { app, BrowserWindow, ipcMain, safeStorage, shell } = require('electron');
+const { app, BrowserWindow, ipcMain, powerSaveBlocker, safeStorage, shell } = require('electron');
 const http = require('node:http');
 const fs = require('node:fs');
 const path = require('node:path');
@@ -6,6 +6,10 @@ const path = require('node:path');
 // Enable Web Bluetooth support in Chromium/Electron on Windows
 app.commandLine.appendSwitch('enable-web-bluetooth');
 app.commandLine.appendSwitch('enable-experimental-web-platform-features');
+// Keep cycling physics, BLE telemetry, Virtual Simulator, and WebSocket sync running smoothly when minimized/standby
+app.commandLine.appendSwitch('disable-background-timer-throttling');
+app.commandLine.appendSwitch('disable-renderer-backgrounding');
+app.commandLine.appendSwitch('disable-backgrounding-occluded-windows');
 
 const DIST_DIR = path.join(__dirname, '..', 'dist');
 const PREFERRED_PORT = 17421;
@@ -26,6 +30,7 @@ const MIME_TYPES = {
 let mainWindow = null;
 let staticServer = null;
 let activeServerPort = PREFERRED_PORT;
+let powerSaveBlockerId = null;
 let pendingBluetoothCallback = null;
 let pendingStravaOAuth = null;
 let pendingGoogleOAuth = null;
@@ -176,6 +181,7 @@ async function createWindow() {
       preload: path.join(__dirname, 'preload.cjs'),
       contextIsolation: true,
       nodeIntegration: false,
+      backgroundThrottling: false,
     },
   });
 
@@ -496,6 +502,9 @@ ipcMain.handle('auth:clear-refresh-token', () => {
 });
 
 app.whenReady().then(() => {
+  if (powerSaveBlocker && typeof powerSaveBlocker.start === 'function') {
+    powerSaveBlockerId = powerSaveBlocker.start('prevent-app-suspension');
+  }
   void createWindow();
 
   app.on('activate', () => {
@@ -506,6 +515,10 @@ app.whenReady().then(() => {
 });
 
 app.on('window-all-closed', () => {
+  if (powerSaveBlockerId !== null && powerSaveBlocker && powerSaveBlocker.isStarted(powerSaveBlockerId)) {
+    powerSaveBlocker.stop(powerSaveBlockerId);
+    powerSaveBlockerId = null;
+  }
   if (staticServer) {
     staticServer.close();
     staticServer = null;

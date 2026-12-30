@@ -11,7 +11,6 @@ import type {
   Workout,
 } from '../types/cycling';
 import { PRESET_WORKOUTS } from '../core/workout/presets';
-import { PRESET_ROUTES } from '../core/routes/presets';
 
 import {withGarage} from '../core/garage/catalog';
 export const DEFAULT_RIDER_PROFILE: RiderProfile = {
@@ -39,6 +38,23 @@ export const DEFAULT_RIDER_PROFILE: RiderProfile = {
   updatedAt: Date.now(),
 };
 
+export interface CachedWorldManifestRecord {
+  worldId: string;
+  version: string;
+  etag?: string;
+  manifestJson: string;
+  savedAt: number;
+}
+
+export interface CachedWorldChunkRecord {
+  /** Composite key `${worldVersion}:${chunkKey}` */
+  key: string;
+  worldVersion: string;
+  chunkKey: string;
+  payloadJson: string;
+  savedAt: number;
+}
+
 class TrainingBikeDatabase extends Dexie {
   profiles!: EntityTable<RiderProfile, 'id'>;
   workouts!: EntityTable<Workout, 'id'>;
@@ -49,6 +65,8 @@ class TrainingBikeDatabase extends Dexie {
   savedLocations!: EntityTable<SavedLocation, 'id'>;
   syncQueue!: EntityTable<SyncQueueItem, 'seq'>;
   authMeta!: EntityTable<AuthMetaRecord, 'key'>;
+  worldManifests!: EntityTable<CachedWorldManifestRecord, 'worldId'>;
+  worldChunks!: EntityTable<CachedWorldChunkRecord, 'key'>;
 
   constructor() {
     super('TrainingBikeOfflineDB');
@@ -93,6 +111,19 @@ class TrainingBikeDatabase extends Dexie {
       syncQueue: '++seq, ownerId, entityType, entityId, createdAt',
       authMeta: 'key',
     });
+    this.version(6).stores({
+      profiles: 'id, updatedAt',
+      workouts: 'id, category, isPreset, updatedAt',
+      routes: 'id, isPreset, createdAt',
+      activities: 'id, startedAt, mode, ownerId, syncStatus',
+      mapTiles: 'key, layer, z, savedAt',
+      trainingPlans: 'id, isActive, updatedAt',
+      savedLocations: 'id, region, createdAt, ownerId',
+      syncQueue: '++seq, ownerId, entityType, entityId, createdAt',
+      authMeta: 'key',
+      worldManifests: 'worldId',
+      worldChunks: 'key, worldVersion, savedAt',
+    });
   }
 }
 
@@ -121,11 +152,12 @@ export async function initializeOfflineDatabase(): Promise<{
     await db.workouts.put(preset);
   }
 
-  for (const route of PRESET_ROUTES) {
-    const existing = await db.routes.get(route.id);
-    if (!existing) {
-      await db.routes.put(route);
-    }
+  // Clean Simulasi Rute from 0 once so user starts with a completely empty route list
+  // (no preset routes auto-seeded; any new routes created/imported afterward are persisted normally).
+  const ROUTE_CLEAN_KEY = 'tb_routes_clean_v1';
+  if (typeof localStorage !== 'undefined' && !localStorage.getItem(ROUTE_CLEAN_KEY)) {
+    await db.routes.clear();
+    localStorage.setItem(ROUTE_CLEAN_KEY, '1');
   }
 
   const [workouts, routes, activities, trainingPlans, savedLocations] = await Promise.all([

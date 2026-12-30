@@ -1,10 +1,16 @@
 import * as THREE from 'three';
 import type { GraphicsQuality, Route, WorldTimeOfDay } from '../../types/cycling';
 import type { Road3DVisual } from './routeTo3dSpline';
+import { mountIndonesianScenery3D } from './sceneryInstancer3d';
+import { createCanonicalBandungWorldStreamer } from './worldChunkStreamer3d';
 
 export interface Environment3D {
   group: THREE.Group;
+  isCanonicalBandung: boolean;
+  ready: Promise<void>;
+  isReady: () => boolean;
   applyTimeOfDay: (scene: THREE.Scene, timeOfDay: WorldTimeOfDay, quality: GraphicsQuality) => void;
+  setQuality: (quality: GraphicsQuality) => void;
   updateCenter: (x: number, y: number, z: number) => void;
   dispose: () => void;
 }
@@ -381,7 +387,108 @@ export function buildEnvironment3D(
     farRidgeMat,
   );
 
-  // 5. Lush Procedural Roadside Biome Props via InstancedMesh
+  // 5. Canonical Bandung Open-World Chunk Streamer (Server-Backed Single Source of Truth!)
+  //    When riding inside Bandung Raya, ALL terrain, buildings, utility poles, landmarks, trees
+  //    & bushes stream from pre-baked 1km x 1km canonical chunks so EVERY browser sees the EXACT
+  //    same world regardless of start hub, route distance, or U-Turn direction!
+  if (road.isCanonicalBandung) {
+    const startFrame = road.sampleGeometryFrame(0);
+    const chunkStreamer = createCanonicalBandungWorldStreamer(
+      quality,
+      startFrame.position.x,
+      startFrame.position.z,
+    );
+    group.add(chunkStreamer.group);
+
+    let currentSkyTime: WorldTimeOfDay = 'morning';
+    const applyTimeOfDay = (scene: THREE.Scene, timeOfDay: WorldTimeOfDay, q: GraphicsQuality) => {
+      if (timeOfDay !== currentSkyTime) {
+        const nextTex = createSkyDomeTexture(timeOfDay);
+        skyMat.map = nextTex;
+        skyMat.needsUpdate = true;
+        skyTex.dispose();
+        skyTex = nextTex;
+        currentSkyTime = timeOfDay;
+      }
+
+      const fogDensity = q === 'low' ? 0.0022 : q === 'medium' ? 0.00145 : 0.0011;
+      if (timeOfDay === 'sunset') {
+        scene.background = new THREE.Color(0x3a2342);
+        scene.fog = new THREE.FogExp2(0xa66368, fogDensity);
+        hemiLight.color.setHex(0xffbe88);
+        hemiLight.groundColor.setHex(0x2d2334);
+        hemiLight.intensity = 1.04;
+        sunLight.color.setHex(0xff944a);
+        sunLight.intensity = 2.38;
+        rimLight.color.setHex(0x8fa4d4);
+        rimLight.intensity = 0.54;
+        nearRidgeMat.color.setHex(0x52374f);
+        midRidgeMat.color.setHex(0x74475d);
+        farRidgeMat.color.setHex(0x9b5f6c);
+        groundMat.color.setHex(0x283626);
+      } else if (timeOfDay === 'night') {
+        scene.background = new THREE.Color(0x090b0f);
+        scene.fog = new THREE.FogExp2(0x101520, fogDensity * 1.45);
+        hemiLight.color.setHex(0x7c98b8);
+        hemiLight.groundColor.setHex(0x0c0f15);
+        hemiLight.intensity = 0.54;
+        sunLight.color.setHex(0xb8cbe0);
+        sunLight.intensity = 0.88;
+        rimLight.color.setHex(0x4b6380);
+        rimLight.intensity = 0.36;
+        nearRidgeMat.color.setHex(0x131924);
+        midRidgeMat.color.setHex(0x182130);
+        farRidgeMat.color.setHex(0x1f2a3d);
+        groundMat.color.setHex(0x0c1310);
+      } else {
+        scene.background = new THREE.Color(0xc4dce8);
+        scene.fog = new THREE.FogExp2(0xdde8e6, fogDensity);
+        hemiLight.color.setHex(0xeaf6ff);
+        hemiLight.groundColor.setHex(0x4a6f39);
+        hemiLight.intensity = 1.22;
+        sunLight.color.setHex(0xfff0ce);
+        sunLight.intensity = 2.32;
+        rimLight.color.setHex(0xd4e9fa);
+        rimLight.intensity = 0.56;
+        nearRidgeMat.color.setHex(0x5b7d6e);
+        midRidgeMat.color.setHex(0x86a3ac);
+        farRidgeMat.color.setHex(0xb0c4ce);
+        groundMat.color.setHex(0x3b633c);
+      }
+
+      chunkStreamer.applyTimeOfDay(timeOfDay);
+    };
+
+    const updateCenter = (x: number, y: number, z: number) => {
+      skyMesh.position.set(x, y, z);
+      groundMesh.position.set(x, y - 95, z);
+      mountainGroup.position.set(x, y - 28, z);
+      sunLight.position.set(x - 38, y + 32, z + 26);
+      sunLight.target.position.set(x, y, z);
+      sunLight.target.updateMatrixWorld();
+      rimLight.position.set(x + 28, y + 22, z - 24);
+      rimLight.target.position.set(x, y, z);
+      rimLight.target.updateMatrixWorld();
+      chunkStreamer.updateCenter(x, z);
+    };
+
+    return {
+      group,
+      isCanonicalBandung: true,
+      ready: chunkStreamer.ready,
+      isReady: chunkStreamer.isReady,
+      applyTimeOfDay,
+      setQuality: (nextQ) => chunkStreamer.setQuality(nextQ),
+      updateCenter,
+      dispose: () => {
+        chunkStreamer.dispose();
+        skyTex.dispose();
+        disposables.forEach((d) => d.dispose());
+      },
+    };
+  }
+
+  // 5 (Fallback for non-Bandung / synthetic routes): Procedural Roadside Biome Props via InstancedMesh
   const densityStep = quality === 'high' ? 12 : quality === 'medium' ? 18 : 30;
   const pineTrunkMatrices: THREE.Matrix4[] = [];
   const pineTiers: THREE.Matrix4[][] = [[], [], [], [], []];
@@ -681,6 +788,9 @@ export function buildEnvironment3D(
     disposables.push(bushGeo, bushMat);
   }
 
+  const fallbackBuildingGroup = new THREE.Group();
+  // Keep primitive fallback boxes hidden on medium/high so old boxy houses NEVER blink before GLB loads!
+  fallbackBuildingGroup.visible = quality === 'low';
   if (buildingWallMatrices.length > 0) {
     const wallGeo = new THREE.BoxGeometry(1, 1, 1);
     const wallMat = new THREE.MeshStandardMaterial({ color: 0xffffff, roughness: 0.86 });
@@ -700,9 +810,26 @@ export function buildEnvironment3D(
     roofInst.instanceMatrix.needsUpdate = true;
     roofInst.frustumCulled = false;
 
-    group.add(wallInst, roofInst);
+    fallbackBuildingGroup.add(wallInst, roofInst);
+    group.add(fallbackBuildingGroup);
     disposables.push(wallGeo, wallMat, roofGeo, roofMat);
   }
+
+  // 5d. Real 1:1 Indonesian GLB Buildings, Geo-Pinned Landmarks (Gedung Sate, Monas, etc.),
+  //     Tropical Flora & Roadside Props via InstancedMesh (sync on frame 0 when preloaded — ZERO blink!)
+  const indonesianScenery = mountIndonesianScenery3D(
+    route,
+    road,
+    quality,
+    () => {
+      fallbackBuildingGroup.visible = false;
+    },
+    () => {
+      // Only reveal procedural fallback boxes if GLB scenery genuinely failed to load
+      fallbackBuildingGroup.visible = true;
+    },
+  );
+  group.add(indonesianScenery.group);
 
   // 6. 3D Roadside Landmark Checkpoint Signs
   if (route.landmarks && route.landmarks.length > 0) {
@@ -793,6 +920,8 @@ export function buildEnvironment3D(
       farRidgeMat.color.setHex(0xb0c4ce);
       groundMat.color.setHex(0x3b633c);
     }
+
+    indonesianScenery.applyTimeOfDay(timeOfDay);
   };
 
   const updateCenter = (x: number, y: number, z: number) => {
@@ -809,9 +938,19 @@ export function buildEnvironment3D(
   };
 
   const dispose = () => {
+    indonesianScenery.dispose();
     skyTex.dispose();
     disposables.forEach((d) => d.dispose());
   };
 
-  return { group, applyTimeOfDay, updateCenter, dispose };
+  return {
+    group,
+    isCanonicalBandung: false,
+    ready: indonesianScenery.ready,
+    isReady: indonesianScenery.isReady,
+    applyTimeOfDay,
+    setQuality: () => {},
+    updateCenter,
+    dispose,
+  };
 }

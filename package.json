@@ -12,6 +12,7 @@
     "typecheck": "tsc -b --noEmit",
     "test": "vitest",
     "test:run": "vitest run",
+    "bake:world": "node scripts/bake_bandung_world.mjs",
     "desktop:start": "npm run build && electron electron/main.cjs",
     "desktop:build:win": "npm run build && electron-builder --win"
   },

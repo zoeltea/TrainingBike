@@ -11,6 +11,7 @@ import {
   ZoomOut,
 } from 'lucide-react';
 import {
+  BANDUNG_JUNCTION_NODES,
   BANDUNG_OPEN_EDGES,
   BANDUNG_OPEN_NODES,
   type BandungRegion,
@@ -104,6 +105,9 @@ export function OpenMapModal({
   const [layer, setLayer] = useState<'roadmap' | 'hybrid' | 'offline'>(isOnline ? 'roadmap' : 'offline');
   const [zoom, setZoom] = useState(11);
   const mapDots = useOnlineStore((s) => s.mapDots);
+  const onlineRiders = useOnlineStore((s) => s.onlineRiders);
+  const onlineBots = useOnlineStore((s) => s.onlineBots);
+  const selfUid = useOnlineStore((s) => s.user?.id);
   const onlineSessionMode = useOnlineStore((s) => s.sessionMode);
   const [center, setCenter] = useState({ lat: -6.915, lon: 107.612 });
   const [regionFilter, setRegionFilter] = useState<BandungRegion | 'all'>('all');
@@ -318,36 +322,103 @@ export function OpenMapModal({
             </div>
 
             <svg viewBox={`0 0 ${viewW} ${viewH}`} preserveAspectRatio="none" className="absolute inset-0 w-full h-full pointer-events-none">
-              {BANDUNG_OPEN_EDGES.map((edge) => (
-                <polyline
-                  key={edge.id}
-                  fill="none"
-                  stroke="#f4f4f2"
-                  strokeWidth={zoom <= 11 ? 2.1 : 3.0}
-                  strokeOpacity={zoom <= 11 ? 0.55 : 0.72}
-                  strokeLinecap="round"
-                  points={edge.points
-                    .filter((p) => p.lat !== undefined && p.lon !== undefined)
-                    .map((p) => {
-                      const pt = project(p.lat!, p.lon!);
-                      return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
-                    })
-                    .join(' ')}
-                />
-              ))}
+              {/* Crisp dark outline halo under deduplicated OSM road lines for readability */}
+              {BANDUNG_OPEN_EDGES.map((edge) => {
+                const polyPts = edge.points
+                  .filter((p) => p.lat !== undefined && p.lon !== undefined)
+                  .map((p) => {
+                    const pt = project(p.lat!, p.lon!);
+                    return `${pt.x.toFixed(1)},${pt.y.toFixed(1)}`;
+                  })
+                  .join(' ');
+                return (
+                  <g key={edge.id}>
+                    <polyline
+                      fill="none"
+                      stroke="#0c0d0f"
+                      strokeWidth={zoom <= 11 ? 3.4 : 4.8}
+                      strokeOpacity={0.55}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={polyPts}
+                    />
+                    <polyline
+                      fill="none"
+                      stroke="#f4f4f2"
+                      strokeWidth={zoom <= 11 ? 1.8 : 2.8}
+                      strokeOpacity={zoom <= 11 ? 0.72 : 0.88}
+                      strokeLinecap="round"
+                      strokeLinejoin="round"
+                      points={polyPts}
+                    />
+                  </g>
+                );
+              })}
 
-              {onlineSessionMode === 'online' &&
-                mapDots.map((dot) => {
-                  if (!Number.isFinite(dot.lat) || !Number.isFinite(dot.lon)) return null;
-                  const dp = project(dot.lat, dot.lon);
-                  if (dp.x < -16 || dp.x > viewW + 16 || dp.y < -16 || dp.y > viewH + 16) return null;
+              {/* Real OSM 3-way / 4-way road intersection markers (visible when zoomed in >= 12) */}
+              {zoom >= 12 &&
+                BANDUNG_JUNCTION_NODES.map((jNode) => {
+                  const pt = project(jNode.lat, jNode.lon);
+                  if (pt.x < -12 || pt.x > viewW + 12 || pt.y < -12 || pt.y > viewH + 12) return null;
                   return (
-                    <g key={`om-dot-${dot.uid}`} transform={`translate(${dp.x}, ${dp.y})`}>
-                      <circle r={7} fill={dot.jersey || '#38bdf8'} fillOpacity={0.3} />
-                      <circle r={4} fill={dot.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.3} />
-                    </g>
+                    <circle
+                      key={jNode.id}
+                      cx={pt.x}
+                      cy={pt.y}
+                      r={zoom >= 13 ? 3.1 : 2.2}
+                      fill="#181b20"
+                      stroke="#f4f4f2"
+                      strokeWidth={1.2}
+                      opacity={0.85}
+                    />
                   );
                 })}
+
+              {onlineSessionMode === 'online' &&
+                onlineBots
+                  .filter((b) => b.lat !== undefined && b.lon !== undefined && (b.lat !== 0 || b.lon !== 0))
+                  .map((b) => {
+                    const bp = project(b.lat!, b.lon!);
+                    if (bp.x < -16 || bp.x > viewW + 16 || bp.y < -16 || bp.y > viewH + 16) return null;
+                    return (
+                      <g key={`om-bot-${b.uid}`} transform={`translate(${bp.x}, ${bp.y})`}>
+                        <circle r={3.5} fill={b.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.1} opacity={0.88} />
+                      </g>
+                    );
+                  })}
+
+              {onlineSessionMode === 'online' &&
+                mapDots
+                  .filter(
+                    (dot) =>
+                      dot.uid !== selfUid &&
+                      !onlineRiders.some((r) => r.uid === dot.uid && (r.lat || r.lon)),
+                  )
+                  .map((dot) => {
+                    if (!Number.isFinite(dot.lat) || !Number.isFinite(dot.lon)) return null;
+                    const dp = project(dot.lat, dot.lon);
+                    if (dp.x < -16 || dp.x > viewW + 16 || dp.y < -16 || dp.y > viewH + 16) return null;
+                    return (
+                      <g key={`om-dot-${dot.uid}`} transform={`translate(${dp.x}, ${dp.y})`}>
+                        <circle r={7} fill={dot.jersey || '#38bdf8'} fillOpacity={0.3} />
+                        <circle r={4} fill={dot.jersey || '#38bdf8'} stroke="#0c0d0f" strokeWidth={1.3} />
+                      </g>
+                    );
+                  })}
+
+              {onlineSessionMode === 'online' &&
+                onlineRiders
+                  .filter((r) => r.uid !== selfUid && r.lat !== undefined && r.lon !== undefined && (r.lat !== 0 || r.lon !== 0))
+                  .map((r) => {
+                    const rp = project(r.lat!, r.lon!);
+                    if (rp.x < -16 || rp.x > viewW + 16 || rp.y < -16 || rp.y > viewH + 16) return null;
+                    return (
+                      <g key={`om-live-${r.uid}`} transform={`translate(${rp.x}, ${rp.y})`}>
+                        <circle r={9} fill="#22d3ee" fillOpacity={0.32} />
+                        <circle r={5.2} fill={r.jersey || '#06b6d4'} stroke="#ffffff" strokeWidth={1.6} />
+                      </g>
+                    );
+                  })}
 
               {riderState?.lat !== undefined && riderState?.lon !== undefined && (() => {
                 const rp = project(riderState.lat, riderState.lon);
@@ -475,24 +546,25 @@ export function OpenMapModal({
                   </select>
                 </div>
                 <div>
-                  <label className="block text-[#8c919a] mb-1">Arah Tujuan (Oranye)</label>
+                  <label className="block text-[#8c919a] mb-1">Arah Awal / Tujuan (Opsional · Semua Jalur Terbuka)</label>
                   <select
                     value={selectedDestId}
                     onChange={(e) => setSelectedDestId(e.target.value)}
                     className="w-full px-2.5 py-2 rounded-lg bg-[#0c0d0f] border border-white/10 text-[#f4f4f2]"
                   >
+                    <option value="">🌐 Bebas Jelajah (Tanpa Tujuan Tetap)</option>
                     <BandungLocationOptions />
                   </select>
                 </div>
               </div>
               <button
                 onClick={() => {
-                  onSelectOfflineHub(selectedStartId, selectedDestId);
+                  onSelectOfflineHub(selectedStartId, selectedDestId || undefined);
                   onClose();
                 }}
                 className="w-full px-4 py-2 rounded-lg bg-[#f05423] hover:bg-[#ff6434] text-[#f4f4f2] font-semibold text-xs inline-flex items-center justify-center gap-1.5 cursor-pointer"
               >
-                <Navigation className="w-3.5 h-3.5" /> Mulai Free Ride Offline
+                <Navigation className="w-3.5 h-3.5" /> Mulai Free Ride (Semua Jalur Terbuka)
               </button>
             </div>
 

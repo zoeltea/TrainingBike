@@ -60,4 +60,8 @@ type Store interface {
 	CreateSegmentEffort(ctx context.Context, e *SegmentEffort) error
 	GetSegmentLeaderboard(ctx context.Context, segmentID string, verifiedOnly bool, since *time.Time, limit int) ([]SegmentEffort, error)
 	GetUserBestSegmentEffort(ctx context.Context, segmentID, userID string, verifiedOnly bool) (*SegmentEffort, error)
+
+	// Open-World Canonical Live-Ops Custom Props
+	ListActiveWorldCustomProps(ctx context.Context, worldID string) ([]WorldCustomProp, error)
+	UpsertWorldCustomProp(ctx context.Context, prop *WorldCustomProp) error
 }

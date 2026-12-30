@@ -18,6 +18,7 @@ import {
 import { useAppStore } from '../store/useAppStore';
 import { getHrZones, getPowerZones } from '../core/zones';
 import { hasElectronStravaBridge } from '../core/strava/stravaClient';
+import { ASIA_3D_ASSETS_CREDIT } from '../core/world3d/sceneryCatalog';
 import type {
   CockpitViewMode,
   GraphicsQuality,
@@ -736,6 +737,15 @@ export function ProfilePage() {
                 </button>
               </div>
             ) : null}
+          </div>
+
+          {/* 3D Scenery & Open-Source Asset Attribution (CC BY 4.0 + OSM ODbL) */}
+          <div className="p-4 rounded-xl bg-[#131518] border border-white/[0.07] text-[11px] text-[#8c919a] space-y-1.5 leading-relaxed">
+            <div className="font-mono uppercase tracking-[0.14em] text-[10px] text-[#f4f4f2]/80">
+              3D World Scenery &amp; Landmarks Attribution
+            </div>
+            <p>{ASIA_3D_ASSETS_CREDIT.packLine}</p>
+            <p className="text-[#6c727c]">{ASIA_3D_ASSETS_CREDIT.osmLine}</p>
           </div>
         </div>
       </div>

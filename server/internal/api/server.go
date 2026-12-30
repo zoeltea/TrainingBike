@@ -91,6 +91,9 @@ func (s *Server) registerRoutes() {
 
 	// Live Worlds & 7-Tier RoboPacer Pelotons
 	s.mux.HandleFunc("GET /api/v1/worlds/active", s.handleActiveWorlds)
+	s.mux.HandleFunc("GET /api/v1/world/bandung/manifest", s.handleWorldManifest)
+	s.mux.HandleFunc("GET /api/v1/world/bandung/chunks/{chunkKey}", s.handleWorldChunk)
+	s.mux.HandleFunc("POST /api/v1/world/bandung/custom-props", auth.RequireAuth(s.tokens, s.handleUpsertWorldCustomProp))
 	s.mux.HandleFunc("GET /api/v1/pelotons", s.handleListPelotons)
 	s.mux.HandleFunc("POST /api/v1/pelotons/{tierId}/join", auth.RequireAuth(s.tokens, s.handleJoinPeloton))
 
@@ -1039,6 +1042,6 @@ func EnsureSeeded(ctx context.Context, db store.Store) error {
 }
 
 func WriteStartupBanner(cfg config.Config, mode string) {
-	fmt.Printf("[TrainingBike Server] mode=%s addr=%s:%d googleOAuth=%v pelotonTiers=7 botsPerPeloton=%d\n",
-		mode, cfg.Host, cfg.Port, cfg.GoogleOAuthEnabled(), peloton.BotsPerPeloton)
+	fmt.Printf("[TrainingBike Server] mode=%s addr=%s:%d googleOAuth=%v pelotonTiers=7 botsPerPeloton=%d worldBots=%d\n",
+		mode, cfg.Host, cfg.Port, cfg.GoogleOAuthEnabled(), peloton.BotsPerPeloton, cfg.WorldBotCount)
 }

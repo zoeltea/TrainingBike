@@ -70,6 +70,7 @@ interface ImmersiveCockpit3DProps {
   cameraMode: CameraAngleMode;
   junctionChoices: JunctionChoice[];
   remainingToJunctionM: number | null;
+  junctionName?: string | null;
   onChangeCamera: (mode: CameraAngleMode) => void;
   onChangeTimeOfDay: (t: WorldTimeOfDay) => void;
   onChangeQuality: (q: GraphicsQuality) => void;
@@ -122,6 +123,7 @@ export function ImmersiveCockpit3D({
   cameraMode,
   junctionChoices,
   remainingToJunctionM,
+  junctionName,
   onChangeCamera,
   onChangeTimeOfDay,
   onChangeQuality,
@@ -151,7 +153,8 @@ export function ImmersiveCockpit3D({
 
   const quality: GraphicsQuality = profile.graphicsQuality ?? 'medium';
   const timeOfDay: WorldTimeOfDay = profile.worldTimeOfDay ?? 'morning';
-  const botDensity: BotPelotonDensity = profile.botDensity ?? 'medium';
+  const botDensity: BotPelotonDensity =
+    onlineSessionMode === 'online' ? 'off' : (profile.botDensity ?? 'medium');
   const showNearbyToggle = botDensity !== 'off' || onlineSessionMode === 'online';
   const jerseyColor = profile.jerseyColor ?? '#f05423';
   const bikeColor = profile.bikeColor ?? '#1b1d22';
@@ -852,8 +855,12 @@ export function ImmersiveCockpit3D({
             {/* Free Ride Turn-by-Turn Junction Choices (in-flow above dock so zero overlap) */}
             {showJunctions && (
               <div className="flex flex-col items-center gap-1.5 pointer-events-auto">
-                <div className="px-3 py-1 rounded bg-[#101215]/94 border border-white/15 text-[11px] font-mono text-[#f4f4f2] text-center">
-                  Persimpangan {remainingToJunctionM !== null ? `· ${remainingToJunctionM}m` : ''} · Pilih Arah (← / ↑ / →)
+                <div className="px-3 py-1 rounded bg-[#101215]/94 border border-white/15 text-[11px] font-mono text-[#f4f4f2] text-center max-w-full truncate">
+                  {junctionName || 'Persimpangan'}
+                  {remainingToJunctionM !== null && remainingToJunctionM > 0
+                    ? ` · ${remainingToJunctionM}m`
+                    : ''}{' '}
+                  · Pilih Arah (← / ↑ / →)
                 </div>
                 <div className="flex flex-wrap items-center justify-center gap-2">
                   {junctionChoices.map((ch) => {
@@ -868,14 +875,33 @@ export function ImmersiveCockpit3D({
                       <button
                         key={ch.edgeId}
                         onClick={() => onChooseJunction(ch.toNodeId)}
-                        className="px-3 py-1.5 rounded-lg bg-[#101215]/94 hover:bg-[#1b1e24] border border-white/15 text-left transition-colors cursor-pointer flex items-center gap-2 shadow-xl"
+                        className={`px-3 py-1.5 rounded-lg bg-[#101215]/94 hover:bg-[#1b1e24] border text-left transition-colors cursor-pointer flex items-center gap-2 shadow-xl ${
+                          ch.isPlanned
+                            ? 'border-[#f05423] ring-1 ring-[#f05423]/40'
+                            : 'border-white/15'
+                        }`}
                       >
-                        <div className="w-6 h-6 rounded bg-[#f05423] text-[#f4f4f2] flex items-center justify-center shrink-0">
+                        <div
+                          className={`w-6 h-6 rounded flex items-center justify-center shrink-0 ${
+                            ch.isPlanned
+                              ? 'bg-[#f05423] text-[#f4f4f2]'
+                              : 'bg-white/10 text-[#f4f4f2]'
+                          }`}
+                        >
                           <DirIcon className="w-3.5 h-3.5 stroke-[2.2]" />
                         </div>
                         <div>
-                          <div className="text-xs font-semibold text-[#f4f4f2] leading-tight">{ch.toNodeName}</div>
+                          <div className="text-xs font-semibold text-[#f4f4f2] leading-tight flex items-center gap-1.5">
+                            <span>{ch.toNodeName}</span>
+                            {ch.isPlanned && (
+                              <span className="text-[9px] font-mono uppercase px-1 py-0.2 rounded bg-[#f05423]/20 text-[#ff865e]">
+                                Aktif
+                              </span>
+                            )}
+                          </div>
                           <div className="text-[10px] font-mono text-[#8c919a] flex items-center gap-1.5">
+                            <span className="truncate max-w-[130px]">{ch.roadName}</span>
+                            <span>·</span>
                             <span>{(ch.distanceM / 1000).toFixed(1)} km</span>
                             <span>·</span>
                             <span style={{ color: gTheme.hex }}>
@@ -958,24 +984,26 @@ export function ImmersiveCockpit3D({
                         })}
                       </div>
 
-                      {/* AI Bot Peloton Density Selector */}
-                      <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06] font-mono text-[10px]">
-                        <Users className="w-3 h-3 text-[#f05423] mx-1 shrink-0" />
-                        {BOT_DENSITY_OPTIONS.map((opt) => (
-                          <button
-                            key={opt.id}
-                            onClick={() => onChangeBotDensity(opt.id)}
-                            className={`px-1.5 py-0.5 rounded-sm cursor-pointer transition-colors ${
-                              botDensity === opt.id
-                                ? 'bg-[#2a2f38] text-[#f4f4f2]'
-                                : 'text-[#6c727c] hover:text-[#c7cbd1]'
-                            }`}
-                            title={opt.title}
-                          >
-                            {opt.label}
-                          </button>
-                        ))}
-                      </div>
+                      {/* AI Bot Peloton Density Selector — ONLY shown in Offline Mode (Online Mode uses 100% server bots) */}
+                      {onlineSessionMode !== 'online' && (
+                        <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06] font-mono text-[10px]">
+                          <Users className="w-3 h-3 text-[#f05423] mx-1 shrink-0" />
+                          {BOT_DENSITY_OPTIONS.map((opt) => (
+                            <button
+                              key={opt.id}
+                              onClick={() => onChangeBotDensity(opt.id)}
+                              className={`px-1.5 py-0.5 rounded-sm cursor-pointer transition-colors ${
+                                botDensity === opt.id
+                                  ? 'bg-[#2a2f38] text-[#f4f4f2]'
+                                  : 'text-[#6c727c] hover:text-[#c7cbd1]'
+                              }`}
+                              title={opt.title}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                      )}
 
                       <div className="inline-flex items-center gap-0.5 bg-[#181b20] rounded p-0.5 border border-white/[0.06] font-mono text-[10px]">
                         {(['low', 'medium', 'high'] as GraphicsQuality[]).map((q) => (

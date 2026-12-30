@@ -52,7 +52,9 @@ import {
   shouldRideOutOfSaddle,
   solveCyclistLegIK2D,
 } from '../world3d/kinematics';
-import { computeRoadBankSideCaps } from '../world3d/routeTo3dSpline';
+import { buildRoadSurfaceGeometries, computeRoadBankSideCaps } from '../world3d/routeTo3dSpline';
+import { buildBandungOpenWorldNetwork3D } from '../world3d/bandungOpenWorld3d';
+import { BANDUNG_WORLD_ORIGIN, gpsToWorld3D } from '../world3d/worldOrigin';
 import { signedLoopDeltaM, stepRemoteRiderDistancePLL } from '../world3d/remoteRiders3d';
 import {
   buildNearbyRiderEntries,
@@ -62,9 +64,12 @@ import {
 } from '../world3d/botPeloton3d';
 import {
   appendJunctionToFreeRideRoute,
+  autoContinueFreeRideRoute,
   createOfflineFreeRideRoute,
   getOutgoingJunctionChoices,
+  getUpcomingFreeRideJunction,
   performUTurnOnRoute,
+  rerouteAtFreeRideJunction,
 } from '../routes/openMapGraph';
 import {
   computeRoutePointsWithLocalDem,
@@ -78,7 +83,7 @@ import {
 } from '../routes/locationClassifier';
 import { buildMultiStopOsrmCoords } from '../routes/onlineBuilder';
 import { RSHS_LEMBANG_POINTS } from '../routes/rshsLembangData';
-import { BANDUNG_OPEN_EDGES, BANDUNG_OPEN_NODES } from '../routes/bandungNetworkData';
+import { BANDUNG_JUNCTION_NODES, BANDUNG_OPEN_EDGES, BANDUNG_OPEN_NODES } from '../routes/bandungNetworkData';
 import { exportRoutesToTbMap, parseTbMapFile } from '../routes/offlineMapPack';
 import {
   PLAN_FOCUS_LIST,
@@ -531,9 +536,321 @@ describe('3D World Kinematics, Gradient Colors, Free Ride Open Map & Offline Map
     expect(imported[0].name).toBe(route.name);
   });
 
+  it('opens full Bandung Raya 3D road network behind RSHS start & at every Simpang 3/4, with live Free Ride turns & auto-continue', () => {
+    const { route, meta } = createOfflineFreeRideRoute('rshs', 'lembang');
+    expect(meta.pathNodes && meta.pathNodes.length).toBeGreaterThanOrEqual(6);
+
+    // 1. Right at Start (0m RSHS), rider can see & pick BOTH forward (Jalan Sukajadi) and backward (Jalan R.A.A. Wiranatakusumah)
+    const startJunction = getUpcomingFreeRideJunction(meta, 0, 0);
+    expect(startJunction).not.toBeNull();
+    expect(startJunction!.nodeId).toBe('rshs');
+    expect(startJunction!.choices.length).toBeGreaterThanOrEqual(2);
+    expect(startJunction!.choices.some((c) => c.isPlanned)).toBe(true);
+
+    // Start-line U-Turn smoothly enters the connected road behind RSHS instead of failing
+    const startUturn = performUTurnOnRoute(route, 0, meta);
+    expect(startUturn.totalDistanceM).toBeGreaterThan(1000);
+    expect(startUturn._uturnMeta?.pathNodes?.[0]?.nextNodeId).toBe('j_19');
+
+    // 2. Approaching intermediate Simpang 3 (j_7: Simpang Jl. Sukajadi x Jl. Sukagalih)
+    const j7Marker = meta.pathNodes!.find((m) => m.nodeId === 'j_7')!;
+    expect(j7Marker).toBeDefined();
+    const upcomingJ7 = getUpcomingFreeRideJunction(meta, j7Marker.distanceM - 200, 0);
+    expect(upcomingJ7).not.toBeNull();
+    expect(upcomingJ7!.nodeId).toBe('j_7');
+    expect(upcomingJ7!.choices.length).toBeGreaterThanOrEqual(2);
+    const altBranch = upcomingJ7!.choices.find((c) => !c.isPlanned)!;
+    expect(altBranch).toBeDefined();
+
+    // Splicing onto altBranch preserves route.id and prefix distance without teleporting
+    const spliced = rerouteAtFreeRideJunction(
+      route,
+      meta,
+      upcomingJ7!.nodeId,
+      upcomingJ7!.distanceM,
+      altBranch.toNodeId,
+      j7Marker.distanceM - 200,
+    );
+    expect(spliced.route.id).toBe(route.id);
+    expect(spliced.route.totalDistanceM).toBeGreaterThan(j7Marker.distanceM + 500);
+    expect(spliced.meta.pathNodes?.some((m) => m.nodeId === altBranch.toNodeId)).toBe(true);
+
+    // 3. Approaching end of RSHS -> Lembang seamlessly auto-continues past Alun-Alun Lembang
+    const continued = autoContinueFreeRideRoute(route, meta, route.totalDistanceM - 100);
+    expect(continued.action).toBe('extended');
+    expect(continued.route.totalDistanceM).toBeGreaterThan(route.totalDistanceM);
+
+    // 4. Full 3D Bandung open-world network renders road behind RSHS Start & clears intersection barriers
+    const roadPts = buildRoad3DPoints(route, 1.25);
+    const stepM = 8;
+    const count = Math.ceil(route.totalDistanceM / stepM) + 1;
+    const geoSamples = Array.from({ length: count }, (_, i) => {
+      const dist = Math.min(route.totalDistanceM, i * stepM);
+      return { dist, frame: sampleRoadFrameAtDistance(roadPts, dist, false) };
+    });
+    const dummyTex = new THREE.CanvasTexture(null as unknown as HTMLCanvasElement);
+    const openWorld = buildBandungOpenWorldNetwork3D(
+      route,
+      geoSamples,
+      { map: dummyTex, bumpMap: dummyTex, roughnessMap: dummyTex },
+      1.25,
+    );
+    expect(openWorld).not.toBeNull();
+    expect(openWorld!.edgeCount).toBe(BANDUNG_OPEN_EDGES.length);
+    expect(openWorld!.junctionApronCount).toBeGreaterThanOrEqual(70);
+
+    // Confirm real road geometry exists directly BEHIND RSHS start (rshs -> j_19)!
+    const backEdge = BANDUNG_OPEN_EDGES.find(
+      (e) => (e.fromId === 'rshs' && e.toId === 'j_19') || (e.fromId === 'j_19' && e.toId === 'rshs'),
+    )!;
+    const backPt = backEdge.fromId === 'rshs' ? backEdge.points[1] : backEdge.points[backEdge.points.length - 2];
+    const backWorld = gpsToWorld3D(backPt.lat!, backPt.lon!, backPt.elevationM, BANDUNG_WORLD_ORIGIN);
+    expect(openWorld!.isClearOfNetworkRoads(backWorld.x, backWorld.z, 8)).toBe(false);
+
+    // Confirm side opening opens guardrail/cliff cleanly at j_7 Simpang 3!
+    const j7Frame = sampleRoadFrameAtDistance(roadPts, j7Marker.distanceM, false);
+    const leftOpen = openWorld!.getSideOpeningFactor(
+      j7Frame.position.x,
+      j7Frame.position.z,
+      j7Frame.right.x,
+      j7Frame.right.z,
+      j7Frame.tangent.x,
+      j7Frame.tangent.z,
+      -1,
+      j7Marker.distanceM,
+      route.totalDistanceM,
+    );
+    const rightOpen = openWorld!.getSideOpeningFactor(
+      j7Frame.position.x,
+      j7Frame.position.z,
+      j7Frame.right.x,
+      j7Frame.right.z,
+      j7Frame.tangent.x,
+      j7Frame.tangent.z,
+      1,
+      j7Marker.distanceM,
+      route.totalDistanceM,
+    );
+    expect(Math.min(leftOpen, rightOpen)).toBeLessThan(0.5);
+
+    openWorld!.dispose();
+    dummyTex.dispose();
+  });
+
+  it('guarantees zero spline foldover, zero tangent flip, and zero green verge/hill wall crossing intersections (e.g. j_19 Pajajaran x Cihampelas)', () => {
+    // Reproduce exact screenshot route: RSHS -> j_19 (Simpang Pajajaran x Cihampelas) -> j_4 (Kebon Kawung x Cicendo)
+    const { route, meta } = createOfflineFreeRideRoute('rshs', 'j_4');
+    const j19 = meta.pathNodes!.find((m) => m.nodeId === 'j_19')!;
+    expect(j19).toBeDefined();
+
+    const roadPts = buildRoad3DPoints(route, 1.25);
+
+    // 1. Sample every 1 meter across j_19 (-60m .. +60m): MUST be strictly forward with zero backward loop or 180° flip!
+    for (let d = Math.max(2, j19.distanceM - 60); d <= Math.min(route.totalDistanceM - 2, j19.distanceM + 60); d += 1) {
+      const f0 = sampleRoadFrameAtDistance(roadPts, d, false);
+      const f1 = sampleRoadFrameAtDistance(roadPts, d + 1.5, false);
+      const dx = f1.position.x - f0.position.x;
+      const dz = f1.position.z - f0.position.z;
+      const stepDot = dx * f0.tangent.x + dz * f0.tangent.z;
+      expect(stepDot, `Backward spline loop at dist=${d}m near j_19`).toBeGreaterThan(0.2);
+
+      const tanDot = f0.tangent.x * f1.tangent.x + f0.tangent.z * f1.tangent.z;
+      expect(tanDot, `Sudden tangent flip at dist=${d}m near j_19`).toBeGreaterThan(0.4);
+    }
+
+    // 2. Verify NO network verge vertex lies on top of the active road or inside j_19 junction mouth
+    const stepM = Math.max(5.5, Math.min(9.5, route.totalDistanceM / 920));
+    const sampleCount = Math.max(2, Math.ceil(route.totalDistanceM / stepM) + 1);
+    const geoSamples = Array.from({ length: sampleCount }, (_, i) => {
+      const dist = Math.min(route.totalDistanceM, i * stepM);
+      return { dist, frame: sampleRoadFrameAtDistance(roadPts, dist, false) };
+    });
+    const dummyTex = new THREE.CanvasTexture(null as unknown as HTMLCanvasElement);
+    const openWorld = buildBandungOpenWorldNetwork3D(
+      route,
+      geoSamples,
+      { map: dummyTex, bumpMap: dummyTex, roughnessMap: dummyTex },
+      1.25,
+    )!;
+
+    const j19Frame = sampleRoadFrameAtDistance(roadPts, j19.distanceM, false);
+    let vergeIntrusionVerts = 0;
+    openWorld.group.traverse((obj) => {
+      if (!(obj instanceof THREE.Mesh) || !obj.name.startsWith('BandungRoadVerge_')) return;
+      const pos = obj.geometry.getAttribute('position');
+      for (let i = 0; i < pos.count; i++) {
+        const vx = pos.getX(i);
+        const vz = pos.getZ(i);
+        if (Math.hypot(vx - j19Frame.position.x, vz - j19Frame.position.z) < 7.5) {
+          vergeIntrusionVerts++;
+        }
+      }
+    });
+    expect(vergeIntrusionVerts).toBe(0);
+
+    // 3. Verify carveTerrainAroundNetworkRoads keeps hillside strictly below Jalan Pajajaran branch!
+    const pajajaranEdge = BANDUNG_OPEN_EDGES.find(
+      (e) => (e.fromId === 'j_19' && e.toId === 'j_12') || (e.fromId === 'j_12' && e.toId === 'j_19'),
+    )!;
+    const pBranch =
+      pajajaranEdge.fromId === 'j_19'
+        ? pajajaranEdge.points[2]
+        : pajajaranEdge.points[pajajaranEdge.points.length - 3];
+    const branchWorld = gpsToWorld3D(pBranch.lat!, pBranch.lon!, pBranch.elevationM, BANDUNG_WORLD_ORIGIN);
+    const carvedY = openWorld.carveTerrainAroundNetworkRoads(
+      branchWorld.x,
+      branchWorld.z,
+      branchWorld.y + 12.0,
+    );
+    expect(carvedY).toBeLessThan(branchWorld.y - 0.15);
+
+    openWorld.dispose();
+    dummyTex.dispose();
+  });
+
+  it('proves via 3D THREE.Raycaster that ZERO bank/cliff/rail/verge triangles block the road at any Bandung intersection (including j_19 straight & 90° turn)', () => {
+    const testRoutes = [
+      createOfflineFreeRideRoute('rshs', 'j_4'), // Exact screenshot route through j_19
+      createOfflineFreeRideRoute('rshs', 'j_12'), // 90° left turn at j_19 onto Jl. Pajajaran
+      createOfflineFreeRideRoute('rshs', 'lembang'), // 5 Simpang 3/4 north corridor
+      createOfflineFreeRideRoute('rshs', 'alun_alun'), // Downtown multi-turn corridor
+    ];
+
+    const dummyTex = new THREE.CanvasTexture(null as unknown as HTMLCanvasElement);
+    const matDouble = new THREE.MeshBasicMaterial({ side: THREE.DoubleSide });
+    const raycaster = new THREE.Raycaster();
+    const origin = new THREE.Vector3();
+    const dir = new THREE.Vector3();
+
+    for (const { route, meta } of testRoutes) {
+      const geom = buildRoadSurfaceGeometries(route, {
+        map: dummyTex,
+        bumpMap: dummyTex,
+        roughnessMap: dummyTex,
+      });
+
+      const bankMesh = new THREE.Mesh(geom.bankGeo, matDouble);
+      bankMesh.name = 'bankMesh';
+      const cliffMesh = new THREE.Mesh(geom.cliffGeo, matDouble);
+      cliffMesh.name = 'cliffMesh';
+      const railMesh = new THREE.Mesh(geom.railGeo, matDouble);
+      railMesh.name = 'railMesh';
+
+      const obstacles: THREE.Object3D[] = [bankMesh, cliffMesh, railMesh];
+      geom.openWorldNet?.group.traverse((obj) => {
+        if (obj instanceof THREE.Mesh && obj.name.startsWith('BandungRoadVerge_')) {
+          obj.material = matDouble;
+          obstacles.push(obj);
+        }
+      });
+
+      // Check every junction along the route (-32m .. +32m every 4m) across left, center & right lanes
+      const junctions = (meta.pathNodes ?? []).filter((m) => m.distanceM > 30 && m.distanceM < route.totalDistanceM - 30);
+      for (const jn of junctions) {
+        for (let d = Math.max(5, jn.distanceM - 32); d <= Math.min(route.totalDistanceM - 5, jn.distanceM + 32); d += 4) {
+          const f = geom.sampleGeometryFrame(d);
+          // 1. Vertical upward rays across full asphalt width (-2.4m, 0m, +2.4m) from +0.25m above road
+          for (const latOff of [-2.4, 0, 2.4]) {
+            origin.set(
+              f.position.x + f.right.x * latOff,
+              f.position.y + 0.25,
+              f.position.z + f.right.z * latOff,
+            );
+            dir.set(0, 1, 0);
+            raycaster.set(origin, dir);
+            raycaster.near = 0;
+            raycaster.far = 30;
+            const upHits = raycaster.intersectObjects(obstacles, false);
+            expect(
+              upHits.length,
+              `${route.name} @ ${jn.nodeId} (${Math.round(d)}m, lat=${latOff}m): overhead hit by ${upHits[0]?.object.name} at dy=+${upHits[0]?.distance.toFixed(2)}m`,
+            ).toBe(0);
+          }
+
+          // 2. Forward rider-height ray along road lane (+1.12m right, +1.0m up, 10m ahead)
+          origin.set(
+            f.position.x + f.right.x * 1.12,
+            f.position.y + 1.0,
+            f.position.z + f.right.z * 1.12,
+          );
+          dir.set(f.tangent.x, f.tangent.y, f.tangent.z).normalize();
+          raycaster.set(origin, dir);
+          raycaster.near = 0;
+          raycaster.far = 10;
+          const fwdHits = raycaster.intersectObjects(obstacles, false);
+          expect(
+            fwdHits.length,
+            `${route.name} @ ${jn.nodeId} (${Math.round(d)}m): forward wall hit by ${fwdHits[0]?.object.name} at ${fwdHits[0]?.distance.toFixed(2)}m`,
+          ).toBe(0);
+        }
+
+        // 3. Also raycast straight UP along every branching side street leaving this junction (8m..55m out!)
+        const branchEdges = BANDUNG_OPEN_EDGES.filter(
+          (e) =>
+            (e.fromId === jn.nodeId || e.toId === jn.nodeId) &&
+            e.fromId !== jn.prevNodeId &&
+            e.toId !== jn.prevNodeId &&
+            e.fromId !== jn.nextNodeId &&
+            e.toId !== jn.nextNodeId,
+        );
+        for (const be of branchEdges) {
+          const pts = be.fromId === jn.nodeId ? be.points : [...be.points].reverse();
+          for (let k = 1; k < Math.min(pts.length, 4); k++) {
+            const bp = pts[k];
+            if (bp.lat === undefined || bp.lon === undefined) continue;
+            const bw = gpsToWorld3D(bp.lat, bp.lon, bp.elevationM, BANDUNG_WORLD_ORIGIN);
+            origin.set(bw.x, bw.y + 0.3, bw.z);
+            dir.set(0, 1, 0);
+            raycaster.set(origin, dir);
+            raycaster.near = 0;
+            raycaster.far = 30;
+            const sideHits = raycaster.intersectObjects(obstacles, false);
+            expect(
+              sideHits.length,
+              `${route.name} branch ${be.name} from ${jn.nodeId} pt#${k}: buried by ${sideHits[0]?.object.name} at dy=+${sideHits[0]?.distance.toFixed(2)}m`,
+            ).toBe(0);
+          }
+        }
+      }
+
+      geom.roadGeo.dispose();
+      geom.bankGeo.dispose();
+      geom.cliffGeo.dispose();
+      geom.railGeo.dispose();
+      geom.openWorldNet?.dispose();
+    }
+
+    matDouble.dispose();
+    dummyTex.dispose();
+  }, 15000);
+
   it('supports expanded Bandung Raya Opsi B offline network (60 nodes, 5 regions, Utara-Selatan & Barat-Timur) and 6 real-GPS Bandung preset routes', () => {
     expect(BANDUNG_OPEN_NODES.length).toBe(60);
+    expect(BANDUNG_JUNCTION_NODES.length).toBeGreaterThanOrEqual(40);
     expect(BANDUNG_OPEN_EDGES.length).toBeGreaterThanOrEqual(100);
+
+    // Ensure every OSM road edge is deduplicated (zero duplicate node-pairs & all 60 hubs connected)
+    const adj = new Map<string, string[]>();
+    for (const e of BANDUNG_OPEN_EDGES) {
+      if (!adj.has(e.fromId)) adj.set(e.fromId, []);
+      if (!adj.has(e.toId)) adj.set(e.toId, []);
+      adj.get(e.fromId)!.push(e.toId);
+      adj.get(e.toId)!.push(e.fromId);
+    }
+    const visited = new Set<string>(['rshs']);
+    const queue = ['rshs'];
+    while (queue.length > 0) {
+      const cur = queue.shift()!;
+      for (const nb of adj.get(cur) ?? []) {
+        if (!visited.has(nb)) {
+          visited.add(nb);
+          queue.push(nb);
+        }
+      }
+    }
+    for (const hub of BANDUNG_OPEN_NODES) {
+      expect(visited.has(hub.id), `Disconnected hub: ${hub.id}`).toBe(true);
+    }
 
     const regions = new Set(BANDUNG_OPEN_NODES.map((n) => n.region));
     expect(regions.has('utara')).toBe(true);

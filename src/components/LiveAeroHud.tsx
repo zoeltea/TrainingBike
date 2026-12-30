@@ -50,7 +50,7 @@ export function LiveAeroHud({ headingDeg = 0 }: { headingDeg?: number }) {
                 ? '✓ Kembali Online — Terhubung ke jalur!'
                 : activePelotonTier
                   ? `${activePelotonTier.name} · ${botCountInRoom + totalHumansInRoom} rider`
-                  : `LIVE · ${totalHumansInRoom} rider`
+                  : `LIVE · ${totalHumansInRoom} rider${botCountInRoom > 0 ? ` · ${botCountInRoom} bot` : ''}`
               : wsState === 'reconnecting'
                 ? 'Koneksi putus · Tetap di jalur (auto-reconnect...)'
                 : 'Online Standby'}

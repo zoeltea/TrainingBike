@@ -1,0 +1,1120 @@
+{
+  "version": 1,
+  "source": "https://github.com/PandhuWibowo/asia-3d-assets",
+  "license": "CC BY 4.0",
+  "credit": "\"Asia 3D Assets\" by PandhuWibowo, https://github.com/PandhuWibowo/asia-3d-assets, licensed under CC BY 4.0 (https://creativecommons.org/licenses/by/4.0/). Landmarks include OpenStreetMap contributors (ODbL).",
+  "summary": {
+    "totalAssets": 47,
+    "coreAssets": 11,
+    "extraAssets": 36,
+    "coreMB": 1.01,
+    "extraMB": 2.98,
+    "totalMB": 3.99,
+    "srcTotalMB": 45.71
+  },
+  "assets": [
+    {
+      "id": "warung",
+      "title": "Food stall (warung)",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/warung.glb",
+      "sizeM": {
+        "w": 4.3,
+        "d": 4.15,
+        "h": 2.98
+      },
+      "footprintRadiusM": 2.99,
+      "plinthDepthM": 3.0,
+      "triangles": 324,
+      "bytes": 116096,
+      "srcBytes": 1673200,
+      "materialCount": 9,
+      "hasGlass": false,
+      "zones": [
+        "urban",
+        "suburban",
+        "highland"
+      ],
+      "weight": 1.6
+    },
+    {
+      "id": "shophouse",
+      "title": "Shophouse (ruko)",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/shophouse.glb",
+      "sizeM": {
+        "w": 4.5,
+        "d": 12.6,
+        "h": 13.48
+      },
+      "footprintRadiusM": 6.69,
+      "plinthDepthM": 3.2,
+      "triangles": 1040,
+      "bytes": 90444,
+      "srcBytes": 1609340,
+      "materialCount": 12,
+      "hasGlass": true,
+      "zones": [
+        "urban"
+      ],
+      "weight": 1.6
+    },
+    {
+      "id": "minimarket",
+      "title": "Convenience store",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/minimarket.glb",
+      "sizeM": {
+        "w": 12.88,
+        "d": 10.2,
+        "h": 5.5
+      },
+      "footprintRadiusM": 8.21,
+      "plinthDepthM": 3.2,
+      "triangles": 3064,
+      "bytes": 66740,
+      "srcBytes": 533348,
+      "materialCount": 23,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 1.2
+    },
+    {
+      "id": "coffee_shop_corner",
+      "title": "Neighbourhood coffee shop",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/coffee_shop_corner.glb",
+      "sizeM": {
+        "w": 9.2,
+        "d": 10.0,
+        "h": 3.98
+      },
+      "footprintRadiusM": 6.79,
+      "plinthDepthM": 3.0,
+      "triangles": 908,
+      "bytes": 57364,
+      "srcBytes": 223768,
+      "materialCount": 13,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 1.1
+    },
+    {
+      "id": "coffee_shop_glass",
+      "title": "Glass-fronted coffee shop",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/coffee_shop_glass.glb",
+      "sizeM": {
+        "w": 11.2,
+        "d": 11.0,
+        "h": 4.7
+      },
+      "footprintRadiusM": 7.85,
+      "plinthDepthM": 3.0,
+      "triangles": 410,
+      "bytes": 56032,
+      "srcBytes": 206292,
+      "materialCount": 14,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "colonial_house",
+      "title": "Old Dutch-era house",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/colonial_house.glb",
+      "sizeM": {
+        "w": 16.0,
+        "d": 14.9,
+        "h": 8.83
+      },
+      "footprintRadiusM": 10.93,
+      "plinthDepthM": 3.2,
+      "triangles": 1226,
+      "bytes": 164436,
+      "srcBytes": 2512808,
+      "materialCount": 12,
+      "hasGlass": true,
+      "zones": [
+        "urban"
+      ],
+      "weight": 1.1
+    },
+    {
+      "id": "cluster_house",
+      "title": "Cluster house, two storeys",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/cluster_house.glb",
+      "sizeM": {
+        "w": 7.88,
+        "d": 13.9,
+        "h": 9.11
+      },
+      "footprintRadiusM": 7.99,
+      "plinthDepthM": 3.2,
+      "triangles": 304,
+      "bytes": 50948,
+      "srcBytes": 200916,
+      "materialCount": 12,
+      "hasGlass": true,
+      "zones": [
+        "suburban"
+      ],
+      "weight": 1.4
+    },
+    {
+      "id": "kampung_house",
+      "title": "Village house",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/kampung_house.glb",
+      "sizeM": {
+        "w": 9.55,
+        "d": 10.3,
+        "h": 5.58
+      },
+      "footprintRadiusM": 7.02,
+      "plinthDepthM": 3.2,
+      "triangles": 758,
+      "bytes": 155844,
+      "srcBytes": 2005176,
+      "materialCount": 10,
+      "hasGlass": true,
+      "zones": [
+        "suburban",
+        "highland"
+      ],
+      "weight": 1.5
+    },
+    {
+      "id": "paddy_hut",
+      "title": "Paddy field hut",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/paddy_hut.glb",
+      "sizeM": {
+        "w": 3.04,
+        "d": 2.8,
+        "h": 3.04
+      },
+      "footprintRadiusM": 2.07,
+      "plinthDepthM": 2.5,
+      "triangles": 364,
+      "bytes": 101768,
+      "srcBytes": 1263456,
+      "materialCount": 3,
+      "hasGlass": false,
+      "zones": [
+        "highland"
+      ],
+      "weight": 1.4
+    },
+    {
+      "id": "joglo",
+      "title": "Joglo pavilion",
+      "kind": "building",
+      "tier": "core",
+      "file": "core/joglo.glb",
+      "sizeM": {
+        "w": 11.45,
+        "d": 12.4,
+        "h": 7.65
+      },
+      "footprintRadiusM": 8.44,
+      "plinthDepthM": 3.0,
+      "triangles": 740,
+      "bytes": 149824,
+      "srcBytes": 1999580,
+      "materialCount": 5,
+      "hasGlass": false,
+      "zones": [
+        "suburban",
+        "highland"
+      ],
+      "weight": 0.9
+    },
+    {
+      "id": "colonial_corner_building",
+      "title": "White corner building with a dome",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/colonial_corner_building.glb",
+      "sizeM": {
+        "w": 28.09,
+        "d": 19.62,
+        "h": 21.68
+      },
+      "footprintRadiusM": 17.13,
+      "plinthDepthM": 3.4,
+      "triangles": 2850,
+      "bytes": 202152,
+      "srcBytes": 2818008,
+      "materialCount": 12,
+      "hasGlass": true,
+      "zones": [
+        "urban"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "colonial_long_block",
+      "title": "Long Dutch-era block with a gallery",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/colonial_long_block.glb",
+      "sizeM": {
+        "w": 37.64,
+        "d": 15.2,
+        "h": 8.06
+      },
+      "footprintRadiusM": 20.3,
+      "plinthDepthM": 3.4,
+      "triangles": 1374,
+      "bytes": 180352,
+      "srcBytes": 2760140,
+      "materialCount": 12,
+      "hasGlass": true,
+      "zones": [
+        "urban"
+      ],
+      "weight": 0.7
+    },
+    {
+      "id": "old_trading_house",
+      "title": "Old trading house, harbour quarter",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/old_trading_house.glb",
+      "sizeM": {
+        "w": 26.35,
+        "d": 13.83,
+        "h": 11.29
+      },
+      "footprintRadiusM": 14.88,
+      "plinthDepthM": 3.4,
+      "triangles": 1950,
+      "bytes": 285580,
+      "srcBytes": 4250924,
+      "materialCount": 19,
+      "hasGlass": true,
+      "zones": [
+        "urban"
+      ],
+      "weight": 0.7
+    },
+    {
+      "id": "fuel_station",
+      "title": "Fuel station",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/fuel_station.glb",
+      "sizeM": {
+        "w": 22.0,
+        "d": 15.0,
+        "h": 5.8
+      },
+      "footprintRadiusM": 13.31,
+      "plinthDepthM": 3.0,
+      "triangles": 590,
+      "bytes": 45872,
+      "srcBytes": 401664,
+      "materialCount": 13,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.4
+    },
+    {
+      "id": "small_mosque",
+      "title": "Neighbourhood mosque (musholla)",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/small_mosque.glb",
+      "sizeM": {
+        "w": 11.65,
+        "d": 11.3,
+        "h": 11.39
+      },
+      "footprintRadiusM": 8.11,
+      "plinthDepthM": 3.2,
+      "triangles": 3004,
+      "bytes": 112960,
+      "srcBytes": 1633348,
+      "materialCount": 9,
+      "hasGlass": true,
+      "zones": [
+        "suburban",
+        "highland"
+      ],
+      "weight": 0.6
+    },
+    {
+      "id": "coffee_kiosk",
+      "title": "Coffee kiosk",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/coffee_kiosk.glb",
+      "sizeM": {
+        "w": 4.1,
+        "d": 3.65,
+        "h": 3.55
+      },
+      "footprintRadiusM": 2.75,
+      "plinthDepthM": 2.6,
+      "triangles": 566,
+      "bytes": 95696,
+      "srcBytes": 1140464,
+      "materialCount": 12,
+      "hasGlass": false,
+      "zones": [
+        "suburban",
+        "highland"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "tower_glass",
+      "title": "Glass office tower",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/tower_glass.glb",
+      "sizeM": {
+        "w": 37.0,
+        "d": 31.9,
+        "h": 140.8
+      },
+      "footprintRadiusM": 24.43,
+      "plinthDepthM": 4.0,
+      "triangles": 1344,
+      "bytes": 28048,
+      "srcBytes": 331568,
+      "materialCount": 8,
+      "hasGlass": true,
+      "zones": [
+        "urban_backdrop"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "tower_fins",
+      "title": "Office tower with vertical fins",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/tower_fins.glb",
+      "sizeM": {
+        "w": 32.0,
+        "d": 32.9,
+        "h": 116.4
+      },
+      "footprintRadiusM": 22.95,
+      "plinthDepthM": 4.0,
+      "triangles": 980,
+      "bytes": 31080,
+      "srcBytes": 324264,
+      "materialCount": 9,
+      "hasGlass": true,
+      "zones": [
+        "urban_backdrop"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "tower_ribbon",
+      "title": "Office block with window bands",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/tower_ribbon.glb",
+      "sizeM": {
+        "w": 35.0,
+        "d": 25.9,
+        "h": 77.4
+      },
+      "footprintRadiusM": 21.77,
+      "plinthDepthM": 4.0,
+      "triangles": 1012,
+      "bytes": 31916,
+      "srcBytes": 328112,
+      "materialCount": 9,
+      "hasGlass": true,
+      "zones": [
+        "urban_backdrop"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "apartment_block",
+      "title": "Apartment block",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/apartment_block.glb",
+      "sizeM": {
+        "w": 24.0,
+        "d": 16.2,
+        "h": 43.6
+      },
+      "footprintRadiusM": 14.48,
+      "plinthDepthM": 4.0,
+      "triangles": 4212,
+      "bytes": 36640,
+      "srcBytes": 1378956,
+      "materialCount": 10,
+      "hasGlass": true,
+      "zones": [
+        "urban_backdrop"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "guard_post",
+      "title": "Night-watch post (pos ronda)",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/guard_post.glb",
+      "sizeM": {
+        "w": 3.75,
+        "d": 3.37,
+        "h": 3.77
+      },
+      "footprintRadiusM": 2.52,
+      "plinthDepthM": 2.5,
+      "triangles": 588,
+      "bytes": 174796,
+      "srcBytes": 2318368,
+      "materialCount": 8,
+      "hasGlass": false,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "closed_kiosk",
+      "title": "Closed kiosk",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/closed_kiosk.glb",
+      "sizeM": {
+        "w": 5.26,
+        "d": 3.5,
+        "h": 2.74
+      },
+      "footprintRadiusM": 3.16,
+      "plinthDepthM": 2.6,
+      "triangles": 164,
+      "bytes": 64812,
+      "srcBytes": 1073284,
+      "materialCount": 9,
+      "hasGlass": false,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.9
+    },
+    {
+      "id": "bubble_tea_stand",
+      "title": "Bubble tea stand",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/bubble_tea_stand.glb",
+      "sizeM": {
+        "w": 2.52,
+        "d": 1.97,
+        "h": 3.86
+      },
+      "footprintRadiusM": 1.6,
+      "plinthDepthM": 2.4,
+      "triangles": 1520,
+      "bytes": 41120,
+      "srcBytes": 183568,
+      "materialCount": 15,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "market_stall",
+      "title": "Market stall",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/market_stall.glb",
+      "sizeM": {
+        "w": 3.3,
+        "d": 2.8,
+        "h": 2.64
+      },
+      "footprintRadiusM": 2.16,
+      "plinthDepthM": 2.4,
+      "triangles": 788,
+      "bytes": 118640,
+      "srcBytes": 1331996,
+      "materialCount": 12,
+      "hasGlass": false,
+      "zones": [
+        "suburban",
+        "highland"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "pecel_lele_tent",
+      "title": "Pecel lele tent",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/pecel_lele_tent.glb",
+      "sizeM": {
+        "w": 7.17,
+        "d": 4.35,
+        "h": 3.0
+      },
+      "footprintRadiusM": 4.2,
+      "plinthDepthM": 2.4,
+      "triangles": 3812,
+      "bytes": 364468,
+      "srcBytes": 3799324,
+      "materialCount": 51,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "bakso_stall_carved",
+      "title": "Carved bakso stall",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/bakso_stall_carved.glb",
+      "sizeM": {
+        "w": 2.39,
+        "d": 1.09,
+        "h": 2.28
+      },
+      "footprintRadiusM": 1.31,
+      "plinthDepthM": 2.4,
+      "triangles": 3212,
+      "bytes": 107840,
+      "srcBytes": 1025672,
+      "materialCount": 22,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.7
+    },
+    {
+      "id": "cluster_gate",
+      "title": "Housing cluster gate",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/cluster_gate.glb",
+      "sizeM": {
+        "w": 44.0,
+        "d": 5.2,
+        "h": 8.4
+      },
+      "footprintRadiusM": 22.15,
+      "plinthDepthM": 2.8,
+      "triangles": 302,
+      "bytes": 34216,
+      "srcBytes": 126680,
+      "materialCount": 11,
+      "hasGlass": true,
+      "zones": [
+        "suburban"
+      ],
+      "weight": 0.3
+    },
+    {
+      "id": "split_gate",
+      "title": "Split gate (candi bentar)",
+      "kind": "building",
+      "tier": "extra",
+      "file": "extra/split_gate.glb",
+      "sizeM": {
+        "w": 12.24,
+        "d": 2.2,
+        "h": 6.97
+      },
+      "footprintRadiusM": 6.22,
+      "plinthDepthM": 2.6,
+      "triangles": 1000,
+      "bytes": 74228,
+      "srcBytes": 1312764,
+      "materialCount": 3,
+      "hasGlass": false,
+      "zones": [
+        "highland"
+      ],
+      "weight": 0.3
+    },
+    {
+      "id": "gedung_sate",
+      "title": "Gedung Sate, Bandung",
+      "kind": "landmark",
+      "tier": "core",
+      "file": "core/gedung_sate.glb",
+      "sizeM": {
+        "w": 115.6,
+        "d": 86.8,
+        "h": 46.4
+      },
+      "footprintRadiusM": 72.28,
+      "plinthDepthM": 3.5,
+      "triangles": 3586,
+      "bytes": 50228,
+      "srcBytes": 327360,
+      "materialCount": 8,
+      "hasGlass": true,
+      "lat": -6.902491,
+      "lon": 107.618775,
+      "headingDeg": 358.8,
+      "triggerRadiusM": 850
+    },
+    {
+      "id": "monas",
+      "title": "National Monument (Monas), Jakarta",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/monas.glb",
+      "sizeM": {
+        "w": 91.0,
+        "d": 91.0,
+        "h": 132.0
+      },
+      "footprintRadiusM": 64.35,
+      "plinthDepthM": 3.5,
+      "triangles": 668,
+      "bytes": 24152,
+      "srcBytes": 105816,
+      "materialCount": 7,
+      "hasGlass": true,
+      "lat": -6.175404,
+      "lon": 106.827166,
+      "headingDeg": 181.2,
+      "triggerRadiusM": 1200
+    },
+    {
+      "id": "gbk_stadium",
+      "title": "Gelora Bung Karno main stadium, Jakarta",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/gbk_stadium.glb",
+      "sizeM": {
+        "w": 267.81,
+        "d": 319.52,
+        "h": 33.2
+      },
+      "footprintRadiusM": 208.45,
+      "plinthDepthM": 3.5,
+      "triangles": 2682,
+      "bytes": 76452,
+      "srcBytes": 329608,
+      "materialCount": 11,
+      "hasGlass": true,
+      "lat": -6.218578,
+      "lon": 106.802607,
+      "headingDeg": 180,
+      "triggerRadiusM": 1200
+    },
+    {
+      "id": "borobudur",
+      "title": "Borobudur, Magelang",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/borobudur.glb",
+      "sizeM": {
+        "w": 125.5,
+        "d": 125.5,
+        "h": 35.4
+      },
+      "footprintRadiusM": 88.74,
+      "plinthDepthM": 4.0,
+      "triangles": 6512,
+      "bytes": 198592,
+      "srcBytes": 1453232,
+      "materialCount": 5,
+      "hasGlass": false,
+      "lat": -7.607955,
+      "lon": 110.203815,
+      "headingDeg": 90,
+      "triggerRadiusM": 1200
+    },
+    {
+      "id": "lawang_sewu",
+      "title": "Lawang Sewu (building A), Semarang",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/lawang_sewu.glb",
+      "sizeM": {
+        "w": 88.28,
+        "d": 67.78,
+        "h": 26.35
+      },
+      "footprintRadiusM": 55.65,
+      "plinthDepthM": 3.5,
+      "triangles": 5512,
+      "bytes": 101260,
+      "srcBytes": 728668,
+      "materialCount": 12,
+      "hasGlass": true,
+      "lat": -6.98394,
+      "lon": 110.41042,
+      "headingDeg": 272,
+      "triggerRadiusM": 850
+    },
+    {
+      "id": "blenduk_church",
+      "title": "Blenduk Church, Semarang",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/blenduk_church.glb",
+      "sizeM": {
+        "w": 31.62,
+        "d": 39.38,
+        "h": 32.7
+      },
+      "footprintRadiusM": 25.25,
+      "plinthDepthM": 3.0,
+      "triangles": 4441,
+      "bytes": 90936,
+      "srcBytes": 419840,
+      "materialCount": 8,
+      "hasGlass": true,
+      "lat": -6.96817,
+      "lon": 110.42749,
+      "headingDeg": 178,
+      "triggerRadiusM": 750
+    },
+    {
+      "id": "marba_building",
+      "title": "Marba Building, Semarang",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/marba_building.glb",
+      "sizeM": {
+        "w": 34.77,
+        "d": 31.09,
+        "h": 15.6
+      },
+      "footprintRadiusM": 23.32,
+      "plinthDepthM": 3.0,
+      "triangles": 1470,
+      "bytes": 57752,
+      "srcBytes": 184468,
+      "materialCount": 9,
+      "hasGlass": true,
+      "lat": -6.96854,
+      "lon": 110.42789,
+      "headingDeg": 41,
+      "triggerRadiusM": 750
+    },
+    {
+      "id": "spiegel_building",
+      "title": "Spiegel Building, Semarang",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/spiegel_building.glb",
+      "sizeM": {
+        "w": 27.14,
+        "d": 25.63,
+        "h": 15.3
+      },
+      "footprintRadiusM": 18.66,
+      "plinthDepthM": 3.0,
+      "triangles": 601,
+      "bytes": 36964,
+      "srcBytes": 101332,
+      "materialCount": 9,
+      "hasGlass": true,
+      "lat": -6.9682,
+      "lon": 110.4285,
+      "headingDeg": 215,
+      "triggerRadiusM": 750
+    },
+    {
+      "id": "ampera_bridge",
+      "title": "Ampera Bridge, Palembang",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/ampera_bridge.glb",
+      "sizeM": {
+        "w": 27.0,
+        "d": 768.0,
+        "h": 66.9
+      },
+      "footprintRadiusM": 384.24,
+      "plinthDepthM": 0.0,
+      "triangles": 2220,
+      "bytes": 39136,
+      "srcBytes": 231692,
+      "materialCount": 7,
+      "hasGlass": true,
+      "lat": -2.992024,
+      "lon": 104.763715,
+      "headingDeg": 146.1,
+      "triggerRadiusM": 1400
+    },
+    {
+      "id": "kl_tower",
+      "title": "Kuala Lumpur Tower (Menara KL)",
+      "kind": "landmark",
+      "tier": "extra",
+      "file": "extra/kl_tower.glb",
+      "sizeM": {
+        "w": 63.24,
+        "d": 69.01,
+        "h": 421.0
+      },
+      "footprintRadiusM": 46.8,
+      "plinthDepthM": 3.5,
+      "triangles": 4073,
+      "bytes": 84876,
+      "srcBytes": 396948,
+      "materialCount": 11,
+      "hasGlass": true,
+      "lat": 3.152855,
+      "lon": 101.703756,
+      "headingDeg": 180,
+      "triggerRadiusM": 1800
+    },
+    {
+      "id": "coconut_palm",
+      "title": "Coconut palm",
+      "kind": "nature",
+      "tier": "extra",
+      "file": "extra/coconut_palm.glb",
+      "sizeM": {
+        "w": 7.83,
+        "d": 7.31,
+        "h": 12.05
+      },
+      "footprintRadiusM": 5.35,
+      "plinthDepthM": 0.0,
+      "triangles": 3100,
+      "bytes": 74132,
+      "srcBytes": 1123876,
+      "materialCount": 4,
+      "hasGlass": false,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "banana_plant",
+      "title": "Banana plants",
+      "kind": "nature",
+      "tier": "extra",
+      "file": "extra/banana_plant.glb",
+      "sizeM": {
+        "w": 4.71,
+        "d": 4.28,
+        "h": 4.95
+      },
+      "footprintRadiusM": 3.19,
+      "plinthDepthM": 0.0,
+      "triangles": 1556,
+      "bytes": 21112,
+      "srcBytes": 429432,
+      "materialCount": 3,
+      "hasGlass": false,
+      "zones": [
+        "suburban",
+        "highland"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "bamboo_clump",
+      "title": "Bamboo clump",
+      "kind": "nature",
+      "tier": "extra",
+      "file": "extra/bamboo_clump.glb",
+      "sizeM": {
+        "w": 6.81,
+        "d": 5.44,
+        "h": 9.64
+      },
+      "footprintRadiusM": 4.36,
+      "plinthDepthM": 0.0,
+      "triangles": 812,
+      "bytes": 28680,
+      "srcBytes": 221232,
+      "materialCount": 2,
+      "hasGlass": false,
+      "zones": [
+        "highland"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "traffic_light",
+      "title": "Traffic light with countdown timer",
+      "kind": "street",
+      "tier": "extra",
+      "file": "extra/traffic_light.glb",
+      "sizeM": {
+        "w": 5.74,
+        "d": 0.79,
+        "h": 6.26
+      },
+      "footprintRadiusM": 2.9,
+      "plinthDepthM": 0.0,
+      "triangles": 346,
+      "bytes": 19360,
+      "srcBytes": 69796,
+      "materialCount": 8,
+      "hasGlass": false,
+      "zones": [
+        "urban"
+      ],
+      "weight": 0.7
+    },
+    {
+      "id": "utility_pole",
+      "title": "Utility pole with tangled cables",
+      "kind": "street",
+      "tier": "extra",
+      "file": "extra/utility_pole.glb",
+      "sizeM": {
+        "w": 30.0,
+        "d": 3.11,
+        "h": 9.01
+      },
+      "footprintRadiusM": 15.08,
+      "plinthDepthM": 0.0,
+      "triangles": 2399,
+      "bytes": 32356,
+      "srcBytes": 341372,
+      "materialCount": 10,
+      "hasGlass": false,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 1.0
+    },
+    {
+      "id": "pedestrian_bridge",
+      "title": "Pedestrian bridge (JPO)",
+      "kind": "street",
+      "tier": "extra",
+      "file": "extra/pedestrian_bridge.glb",
+      "sizeM": {
+        "w": 35.6,
+        "d": 22.3,
+        "h": 9.15
+      },
+      "footprintRadiusM": 21.0,
+      "plinthDepthM": 0.0,
+      "triangles": 572,
+      "bytes": 27924,
+      "srcBytes": 131096,
+      "materialCount": 6,
+      "hasGlass": false,
+      "zones": [
+        "urban"
+      ],
+      "weight": 0.3
+    },
+    {
+      "id": "pecel_lele_banner",
+      "title": "Pecel lele banner",
+      "kind": "street",
+      "tier": "extra",
+      "file": "extra/pecel_lele_banner.glb",
+      "sizeM": {
+        "w": 5.03,
+        "d": 0.07,
+        "h": 1.5
+      },
+      "footprintRadiusM": 2.51,
+      "plinthDepthM": 0.0,
+      "triangles": 176,
+      "bytes": 32820,
+      "srcBytes": 1270956,
+      "materialCount": 3,
+      "hasGlass": false,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "angkot",
+      "title": "Angkot",
+      "kind": "vehicle",
+      "tier": "extra",
+      "file": "extra/angkot.glb",
+      "sizeM": {
+        "w": 1.77,
+        "d": 3.93,
+        "h": 1.86
+      },
+      "footprintRadiusM": 2.15,
+      "plinthDepthM": 0.0,
+      "triangles": 3168,
+      "bytes": 43996,
+      "srcBytes": 193740,
+      "materialCount": 14,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.8
+    },
+    {
+      "id": "bakso_cart",
+      "title": "Bakso cart",
+      "kind": "vehicle",
+      "tier": "extra",
+      "file": "extra/bakso_cart.glb",
+      "sizeM": {
+        "w": 2.05,
+        "d": 0.97,
+        "h": 2.02
+      },
+      "footprintRadiusM": 1.13,
+      "plinthDepthM": 0.0,
+      "triangles": 3500,
+      "bytes": 105860,
+      "srcBytes": 1102512,
+      "materialCount": 24,
+      "hasGlass": true,
+      "zones": [
+        "urban",
+        "suburban"
+      ],
+      "weight": 0.7
+    }
+  ]
+}

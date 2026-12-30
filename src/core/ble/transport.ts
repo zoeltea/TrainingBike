@@ -1,4 +1,5 @@
 import type { BleDeviceInfo, SensorCapability } from '../../types/cycling';
+import { backgroundTicker } from '../backgroundTicker';
 import {
   BLE_CHARACTERISTICS,
   BLE_CHARACTERISTICS_UUID_128,
@@ -824,8 +825,10 @@ export class CapacitorBleTransport implements IBleTransport {
 export class MockTrainerTransport implements IBleTransport {
   readonly kind = 'mock' as const;
   static readonly DEVICE_ID = 'mock-virtual-trainer';
+  private static readonly TICKER_CHANNEL = 'mock-virtual-trainer-2hz';
 
-  private timer: ReturnType<typeof setInterval> | null = null;
+  private active = false;
+  private lastEmitMs = 0;
   private controlMode: 'erg' | 'sim' | 'resistance' = 'sim';
   private targetErgW = 160;
   private simGradePct = 0;
@@ -874,11 +877,14 @@ export class MockTrainerTransport implements IBleTransport {
       readings: {},
     };
     this.info = info;
+    this.active = true;
+    this.lastEmitMs = Date.now();
     callbacks.onDeviceUpdated({ ...info });
 
-    this.timer = setInterval(() => {
-      if (!this.info) return;
-      const now = Date.now();
+    const emitSample = (now: number) => {
+      if (!this.active || !this.info) return;
+      const dtSec = Math.min(2.5, Math.max(0.2, (now - this.lastEmitMs) / 1000));
+      this.lastEmitMs = now;
       const jitter = (Math.random() - 0.5) * 6;
 
       let desiredPower = 0;
@@ -893,14 +899,18 @@ export class MockTrainerTransport implements IBleTransport {
         }
       }
 
-      this.currentPowerW = Math.max(0, this.currentPowerW + (desiredPower - this.currentPowerW) * 0.45);
+      const powerAlpha = 1 - Math.exp(-1.2 * dtSec);
+      const cadAlpha = 1 - Math.exp(-0.85 * dtSec);
+      const hrAlpha = 1 - Math.exp(-0.08 * dtSec);
+
+      this.currentPowerW = Math.max(0, this.currentPowerW + (desiredPower - this.currentPowerW) * powerAlpha);
       const targetCad = this.isPedaling
         ? Math.max(55, Math.min(125, this.baseCadenceRpm - Math.max(0, this.simGradePct) * 1.1 + (Math.random() - 0.5) * 3))
         : 0;
-      this.currentCadenceRpm = Math.max(0, this.currentCadenceRpm + (targetCad - this.currentCadenceRpm) * 0.35);
+      this.currentCadenceRpm = Math.max(0, this.currentCadenceRpm + (targetCad - this.currentCadenceRpm) * cadAlpha);
 
       const targetHr = 68 + Math.min(115, this.currentPowerW * 0.38);
-      this.currentHrBpm = this.currentHrBpm + (targetHr - this.currentHrBpm) * 0.04;
+      this.currentHrBpm = this.currentHrBpm + (targetHr - this.currentHrBpm) * hrAlpha;
 
       const powerW = Math.round(this.currentPowerW);
       const cadenceRpm = Math.round(this.currentCadenceRpm);
@@ -928,16 +938,19 @@ export class MockTrainerTransport implements IBleTransport {
         resistanceLevel: this.resistancePct,
         timestamp: now,
       });
-    }, 500);
+    };
+
+    // Emit immediate baseline sample so startRide() has live power right away
+    emitSample(Date.now());
+    // Drive simulator from dedicated Web Worker ticker so minimizing browser never stalls power/cadence!
+    backgroundTicker.start(MockTrainerTransport.TICKER_CHANNEL, 500, emitSample);
 
     return { ...info };
   }
 
   private stopTimer(): void {
-    if (this.timer) {
-      clearInterval(this.timer);
-      this.timer = null;
-    }
+    this.active = false;
+    backgroundTicker.stop(MockTrainerTransport.TICKER_CHANNEL);
   }
 
   async disconnectDevice(deviceId: string): Promise<void> {
