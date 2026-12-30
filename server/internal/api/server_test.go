@@ -180,6 +180,34 @@ func TestEndToEndAuthSyncPelotonGroupAndKOM(t *testing.T) {
 		t.Fatalf("expected 8 bots in batch, got %d", len(batch.Bots))
 	}
 
+	appearance := peloton.AppearanceCompact{1, 10, 7, 3, 2, 5, 0, 0, 0, 1, 1, 1, 0x242b45, 0xffffff, 0xffffff, 0x191e27}
+	join, err := json.Marshal(realtime.ClientMsg{App: &appearance, Type: "join"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err = conn.Write(ctx, websocket.MessageText, join); err != nil {
+		t.Fatal(err)
+	}
+	found := false
+	for attempt := 0; attempt < 5 && !found; attempt++ {
+		_, data, err := conn.Read(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var next realtime.BatchMsg
+		if err = json.Unmarshal(data, &next); err != nil {
+			t.Fatal(err)
+		}
+		for _, r := range next.Riders {
+			if r.App != nil && *r.App == appearance {
+				found = true
+			}
+		}
+	}
+	if !found || batch.Bots[0].App[0] != 1 {
+		t.Fatal("missing rider or bot appearance")
+	}
+
 	// 5. Group Ride Create -> Join -> Start
 	res, grp := doJSON(t, "POST", ts.URL+"/api/v1/groups", access, map[string]any{
 		"title":        "Minggu Pagi Lembang",
@@ -260,5 +288,30 @@ func TestAeroWindAndDraftPhysics(t *testing.T) {
 	if !(headwindSolo < headwindDraft && headwindDraft < soloCalm && soloCalm < tailwindSolo) {
 		t.Fatalf("unexpected wind/draft ordering: hwSolo=%.2f hwDraft=%.2f calm=%.2f tw=%.2f",
 			headwindSolo, headwindDraft, soloCalm, tailwindSolo)
+	}
+}
+func TestGarageProfileSync(t *testing.T) {
+	ts, _, _ := newTestServer(t)
+	_, reg := doJSON(t, "POST", ts.URL+"/api/v1/auth/register", "", map[string]any{"email": "garage@example.org", "password": "GarageTest123!", "displayName": "Garage"})
+	token := reg["tokens"].(map[string]any)["accessToken"].(string)
+	profile := reg["profile"].(map[string]any)
+	profile["updatedAt"] = time.Now().UnixMilli() + 100
+	prefs := map[string]any{"garageUpdatedAt": 123, "avatar": map[string]string{"hair": "sport_hijab"}, "bikeSetup": map[string]string{"bikeModelId": "cervelo-p5"}}
+	push := func(value any) int {
+		profile["prefsJson"] = value
+		res, _ := doJSON(t, "POST", ts.URL+"/api/v1/sync/push", token, map[string]any{"profile": profile})
+		return res.StatusCode
+	}
+	if push(prefs) != 200 || push(map[string]any{}) != 200 {
+		t.Fatal("failed to push profile")
+	}
+	if push(map[string]string{"padding": strings.Repeat("X", 4096)}) != 400 {
+		t.Fatal("oversized prefs accepted")
+	}
+	_, result := doJSON(t, "GET", ts.URL+"/api/v1/sync/pull?sinceMs=0", token, nil)
+	received, _ := json.Marshal(result["profile"].(map[string]any)["prefsJson"])
+	expected, _ := json.Marshal(prefs)
+	if !bytes.Equal(received, expected) {
+		t.Fatalf("garage prefs changed: %s", received)
 	}
 }

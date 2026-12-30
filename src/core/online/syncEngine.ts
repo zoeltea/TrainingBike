@@ -11,9 +11,25 @@ import type {
 import { db } from '../../db/database';
 import { getApiBaseUrl } from './config';
 
+import {color,withGarage,type RiderProfileAppearance} from '../garage/catalog';
+
+type CloudProfile = Partial<RiderProfile> & {
+  prefsJson?: RiderProfileAppearance & {garageUpdatedAt?:number};
+};
+
+export function mergeGarage(local:RiderProfile,cloud:CloudProfile):RiderProfile {
+  const prefs=cloud.prefsJson;
+  if (!prefs?.bikeSetup || !prefs.avatar) return local;
+  const stamp=prefs.garageUpdatedAt ?? cloud.updatedAt;
+  if(!stamp || !Number.isSafeInteger(stamp) || stamp <= (local.garageUpdatedAt??0))return local;
+  return withGarage({...local,avatar:prefs.avatar,bikeSetup:prefs.bikeSetup,
+    jerseyColor:color(cloud.jerseyColor,local.jerseyColor??'#06b6d4'),garageUpdatedAt:stamp,
+    updatedAt:Math.max(local.updatedAt,stamp)});
+}
+
 export interface SyncPullResult {
   serverTimeMs: number;
-  profile?: Partial<RiderProfile>;
+  profile?: CloudProfile;
   activities: Array<Record<string, unknown>>;
   customRoutes: Array<Record<string, unknown>>;
   savedLocations: SavedLocation[];
@@ -219,6 +235,7 @@ export function buildOwnerScopedSyncPayload(params: {
     myPlans,
     payload: {
       profile: {
+        prefsJson: {avatar:profile.avatar,bikeSetup:profile.bikeSetup,garageUpdatedAt:profile.garageUpdatedAt??0},
         name: profile.name,
         ftp: profile.ftp,
         weightKg: profile.weightKg,
@@ -419,6 +436,15 @@ export async function pushAndPullCloudSync(
   if (pullRes.ok) {
     const pull = (await pullRes.json()) as SyncPullResult;
 
+    if(pull.profile?.prefsJson?.bikeSetup){
+      const remote=pull.profile;
+      await db.transaction('rw',db.profiles,async()=>{
+        const local=await db.profiles.get(profile.id);
+        if(!local)return;
+        const merged=mergeGarage(local,remote);
+        if(merged!==local)await db.profiles.put(merged);
+      });
+    }
     for (const raw of pull.savedLocations ?? []) {
       await db.savedLocations.put({
         ...raw,

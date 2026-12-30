@@ -10,40 +10,61 @@ import (
 const BotsPerPeloton = 8 // 1 RoboPacer Leader + 7 permanent escort bots
 
 // BotSnapshot is broadcasted in WS batch messages alongside real human riders.
+// AppearanceCompact v1 matches packAppearance in the Garage catalog.
+type AppearanceCompact [16]uint32
+
+func botAppearance(index int, target float64) AppearanceCompact {
+	app := AppearanceCompact{1, uint32(index % 7), 3, 1, 2, 0, 0, 0, 0, uint32(index % 6), 0, 1, 0x30231e, 0xffffff, 0xffffff, 0x181a22}
+	if index == 0 {
+		if target == 2.5 {
+			app[1], app[2] = 7, 0
+		} else if target >= 3.5 {
+			app[1], app[2] = 4, 6
+		}
+	} else if index%2 == 1 {
+		app[3], app[5] = 4, 3
+		if index == 3 || index == 7 {
+			app[3], app[5], app[10] = 3, 5, 1
+		}
+	}
+	return app
+}
+
 type BotSnapshot struct {
-	UID      string  `json:"uid"`
-	Name     string  `json:"name"`
-	Role     string  `json:"role"` // "pacer" | "bot"
-	Wkg      float64 `json:"wkg"`
-	PowerW   int     `json:"w"`
-	DistM    float64 `json:"d"`
-	SpeedKmh float64 `json:"v"`
-	Cadence  int     `json:"rpm"`
-	GradePct float64 `json:"g"`
-	LaneM    float64 `json:"lane"`
-	Jersey   string  `json:"jersey"`
-	Bike     string  `json:"bike"`
-	Draft    float64 `json:"draft"`
-	TierID   string  `json:"tierId"`
+	App      AppearanceCompact `json:"app"`
+	UID      string            `json:"uid"`
+	Name     string            `json:"name"`
+	Role     string            `json:"role"` // "pacer" | "bot"
+	Wkg      float64           `json:"wkg"`
+	PowerW   int               `json:"w"`
+	DistM    float64           `json:"d"`
+	SpeedKmh float64           `json:"v"`
+	Cadence  int               `json:"rpm"`
+	GradePct float64           `json:"g"`
+	LaneM    float64           `json:"lane"`
+	Jersey   string            `json:"jersey"`
+	Bike     string            `json:"bike"`
+	Draft    float64           `json:"draft"`
+	TierID   string            `json:"tierId"`
 }
 
 // PelotonTierInfo is returned by GET /api/v1/pelotons & join responses.
 type PelotonTierInfo struct {
-	TierID         string    `json:"tierId"`
-	Name           string    `json:"name"`
-	RoomID         string    `json:"roomId"`
-	RouteID        string    `json:"routeId"`
-	RouteName      string    `json:"routeName"`
-	TargetWkg      float64   `json:"targetWkg"`
-	ZoneLabel      string    `json:"zoneLabel"`
-	EstFlatKmh     string    `json:"estFlatKmh"`
-	BeaconColor    string    `json:"beaconColor"`
-	BotCount       int       `json:"botCount"`
-	HumanCount     int       `json:"humanCount"`
-	TotalPackCount int       `json:"totalPackCount"`
-	LeadDistanceM  float64   `json:"leadDistanceM"`
-	CurrentSpeedKmh float64  `json:"currentSpeedKmh"`
-	Wind           WindState `json:"wind"`
+	TierID          string    `json:"tierId"`
+	Name            string    `json:"name"`
+	RoomID          string    `json:"roomId"`
+	RouteID         string    `json:"routeId"`
+	RouteName       string    `json:"routeName"`
+	TargetWkg       float64   `json:"targetWkg"`
+	ZoneLabel       string    `json:"zoneLabel"`
+	EstFlatKmh      string    `json:"estFlatKmh"`
+	BeaconColor     string    `json:"beaconColor"`
+	BotCount        int       `json:"botCount"`
+	HumanCount      int       `json:"humanCount"`
+	TotalPackCount  int       `json:"totalPackCount"`
+	LeadDistanceM   float64   `json:"leadDistanceM"`
+	CurrentSpeedKmh float64   `json:"currentSpeedKmh"`
+	Wind            WindState `json:"wind"`
 }
 
 type tierConfig struct {
@@ -62,27 +83,27 @@ type tierConfig struct {
 }
 
 type pelotonBot struct {
-	UID            string
-	Name           string
-	Role           string // "pacer" or "bot"
-	WeightKg       float64
-	CdA            float64
-	BaseCadence    int
-	Jersey         string
-	Bike           string
-	OffsetBehindM  float64 // negative = behind leader, 0 = leader
-	LaneOffsetM    float64
-	PhaseSeed      float64
+	UID           string
+	Name          string
+	Role          string // "pacer" or "bot"
+	WeightKg      float64
+	CdA           float64
+	BaseCadence   int
+	Jersey        string
+	Bike          string
+	OffsetBehindM float64 // negative = behind leader, 0 = leader
+	LaneOffsetM   float64
+	PhaseSeed     float64
 }
 
 type pelotonState struct {
-	cfg           tierConfig
-	leadDistM     float64
-	speedKmh      float64
-	lastStepTime  time.Time
-	wind          WindState
-	bots          []pelotonBot
-	humanCountFn  func(roomID string) int
+	cfg          tierConfig
+	leadDistM    float64
+	speedKmh     float64
+	lastStepTime time.Time
+	wind         WindState
+	bots         []pelotonBot
+	humanCountFn func(roomID string) int
 }
 
 // liveLeadDist extrapolates the continuous peloton position between sim ticks so every WS broadcast
@@ -447,6 +468,7 @@ func (m *Manager) GetRoomBots(roomID string) ([]BotSnapshot, WindState, float64,
 		}
 		wkg := ps.cfg.TargetWkg * (1.0 - draft*0.35)
 		out[i] = BotSnapshot{
+			App:      botAppearance(i, ps.cfg.TargetWkg),
 			UID:      b.UID,
 			Name:     b.Name,
 			Role:     b.Role,

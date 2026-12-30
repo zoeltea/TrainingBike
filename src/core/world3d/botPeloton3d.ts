@@ -2,6 +2,8 @@ import * as THREE from 'three';
 import type { BotPelotonDensity, GraphicsQuality } from '../../types/cycling';
 import { solveSpeedMs } from '../physics';
 import { getPowerZoneForWatts } from '../zones';
+import {bankAngle} from './kinematics';
+import {botAppearance} from '../garage/catalog';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
 import { computeRightHandedForwardBasis, type RoadFrame3D } from './kinematics';
 import type { Road3DVisual } from './routeTo3dSpline';
@@ -630,14 +632,15 @@ export function createBotPeloton3D(
     const allowBotShadows = !swGl && q === 'high';
 
     for (const st of states) {
-      const rig = createCyclistRig3D(st.profile.jerseyColor, st.profile.bikeColor);
-      if (!allowBotShadows) {
-        rig.root.traverse((obj) => {
-          if (obj instanceof THREE.Mesh) {
-            obj.castShadow = false;
-          }
-        });
-      }
+      // Every AI bot (pacers, fellow riders, and oncoming cyclists) uses the full Blender Modular GLB!
+      const rig = createCyclistRig3D(
+        st.profile.jerseyColor,
+        st.profile.bikeColor,
+        botAppearance(st.profile.name),
+        false,
+        true,
+        allowBotShadows,
+      );
 
       const { sprite, texture, material } = createBotLabelSprite(st.profile);
       rig.root.add(sprite);
@@ -699,6 +702,8 @@ export function createBotPeloton3D(
     }
   };
 
+  let frameTick = 0;
+
   const update = (params: {
     dtSec: number;
     elapsedSec: number;
@@ -709,6 +714,7 @@ export function createBotPeloton3D(
   }) => {
     currentRoad = params.road;
     if (instances.length === 0) return;
+    frameTick++;
 
     const states = instances.map((x) => x.state);
     stepBotStates(states, {
@@ -779,12 +785,14 @@ export function createBotPeloton3D(
         inst.rig.root.quaternion.slerp(targetQuat, qAlpha);
       }
 
-      // Animate legs & wheels for bots within 150m
-      if (absDist < 150) {
+      // Animate legs & wheels for bots within 160m (throttle distant >55m to half-rate for steady 60 FPS)
+      if (absDist < 160 && (absDist <= 55 || ((frameTick + i) & 1) === 0)) {
+        const animDt = absDist <= 55 ? params.dtSec : params.dtSec * 2;
         const botFtp = Math.round(st.profile.targetWkg * st.profile.weightKg * 1.15);
         const zone = getPowerZoneForWatts(st.powerW, botFtp);
         inst.rig.update({
-          dtSec: params.dtSec,
+          bank:bankAngle(currentRoad.sampleFrame(st.distanceM-5).tangent,currentRoad.sampleFrame(st.distanceM+5).tangent,st.speedKmh),
+          dtSec: animDt,
           cadenceRpm: st.cadenceRpm,
           speedKmh: st.speedKmh,
           powerW: st.powerW,

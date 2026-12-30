@@ -1,6 +1,6 @@
 import type { ReactNode } from 'react';
 import {
-  Bluetooth,
+  Bike, Bluetooth,
   CalendarRange,
   Dumbbell,
   Gauge,
@@ -23,6 +23,7 @@ const NAV_ITEMS: Array<{ id: AppTab; label: string; mobileLabel: string; icon: t
   { id: 'routes', label: 'SIM Routes', mobileLabel: 'Routes', icon: Mountain },
   { id: 'sensors', label: 'Sensors', mobileLabel: 'BLE', icon: Bluetooth },
   { id: 'history', label: 'History', mobileLabel: 'History', icon: History },
+  { id: 'garage', label: 'Garage', mobileLabel: 'Garage', icon: Bike },
   { id: 'profile', label: 'Profile', mobileLabel: 'Profile', icon: User },
 ];
 
@@ -190,7 +191,7 @@ export function Layout({ children }: { children: ReactNode }) {
       </main>
 
       {/* Mobile Bottom Navigation */}
-      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111316] border-t border-white/[0.08] px-1 py-1.5 grid grid-cols-8">
+      <nav className="md:hidden fixed bottom-0 inset-x-0 z-30 bg-[#111316] border-t border-white/[0.08] px-1 py-1.5 grid grid-flow-col auto-cols-[minmax(52px,1fr)] overflow-x-auto">
         {NAV_ITEMS.map((item) => {
           const Icon = item.icon;
           const active = activeTab === item.id;

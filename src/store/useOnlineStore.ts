@@ -55,6 +55,7 @@ import {
 export type AppEntryState = 'gate' | 'auth' | 'dashboard';
 export type SessionMode = 'offline' | 'online';
 
+import { packAppearance } from '../core/garage/catalog';
 export interface OnlineDraftState {
   draftFactor: number;
   ridersAheadInCone: number;
@@ -582,6 +583,7 @@ export const useOnlineStore = create<OnlineState>((set, get) => ({
   },
 
   syncNow: async (profile) => {
+    realtimeClient.updateAppearance(packAppearance(profile),profile.jerseyColor,profile.bikeColor);
     const { user, sessionMode, pendingMigrationCounts } = get();
     if (sessionMode !== 'online' || !user || pendingMigrationCounts) return;
     const token = await get().ensureFreshAccessToken();
@@ -984,6 +986,7 @@ function connectRealtimeHelper(
     token,
     roomId,
     joinProfile: {
+      app: packAppearance(profile),
       name: profile.name,
       jersey: profile.jerseyColor ?? '#06b6d4',
       bike: profile.bikeColor ?? '#e2e8f0',

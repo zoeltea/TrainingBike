@@ -2,6 +2,7 @@ import type { WindVector } from '../aerodynamics';
 import { getWsUrl } from './config';
 
 export interface OnlineBotSnapshot {
+  app?: number[];
   uid: string;
   name: string;
   role: 'pacer' | 'bot';
@@ -19,6 +20,7 @@ export interface OnlineBotSnapshot {
 }
 
 export interface OnlineRiderSnapshot {
+  app?: number[];
   uid: string;
   name: string;
   role: 'live';
@@ -133,10 +135,17 @@ class RealtimeClient {
     this.callbacks.onStateChange?.(next, wasReconnect);
   }
 
+  updateAppearance(app:number[],jersey?:string,bike?:string) {
+    if(!this.joinPayload)return;
+    Object.assign(this.joinPayload,{app,jersey,bike});
+    if(this.ws?.readyState===WebSocket.OPEN)this.ws.send(JSON.stringify(this.joinPayload));
+  }
+
   connect(params: {
     token: string;
     roomId: string;
     joinProfile: {
+      app?: number[];
       name: string;
       jersey: string;
       bike: string;

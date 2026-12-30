@@ -688,6 +688,7 @@ export function ImmersiveCockpit3D({
         timeOfDay={timeOfDay}
         cameraMode={cameraMode}
         botDensity={botDensity}
+        appearance={profile}
         jerseyColor={jerseyColor}
         bikeColor={bikeColor}
         riderName={profile.name}

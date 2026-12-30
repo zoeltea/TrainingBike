@@ -1,11 +1,14 @@
 import * as THREE from 'three';
 import type { GraphicsQuality } from '../../types/cycling';
 import type { OnlineBotSnapshot, OnlineRiderSnapshot } from '../online/realtimeClient';
+import {bankAngle} from './kinematics';
+import {unpackAppearance} from '../garage/catalog';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
 import { computeRightHandedForwardBasis } from './kinematics';
 import type { Road3DVisual } from './routeTo3dSpline';
 
 export interface UnifiedRemoteEntry {
+  app?:number[];
   uid: string;
   name: string;
   badge: 'PACER' | 'BOT' | 'LIVE' | 'SIM';
@@ -112,6 +115,8 @@ export function stepRemoteRiderDistancePLL(params: {
 }
 
 interface PooledRemoteActor {
+  appearanceKey?: string;
+  shadowEnabled: boolean;
   uid: string;
   badge: UnifiedRemoteEntry['badge'];
   rig: CyclistRig3D;
@@ -200,6 +205,7 @@ const POOL_SIZE_MAP: Record<GraphicsQuality, number> = {
 
 export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
   const group = new THREE.Group();
+  let currentQuality: GraphicsQuality = quality;
   let maxPool = POOL_SIZE_MAP[quality] ?? 30;
   const entries = new Map<string, UnifiedRemoteEntry>();
   const actors: PooledRemoteActor[] = [];
@@ -240,9 +246,11 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
     z: (Math.random() - 0.5) * 28,
   }));
 
+  let frameTick = 0;
+
   function ensureActorPool() {
     while (actors.length < maxPool) {
-      const rig = createCyclistRig3D('#06b6d4', '#1f2937');
+      const rig = createCyclistRig3D('#06b6d4', '#1f2937', {}, false, true, false);
       rig.root.visible = false;
 
       const beacon = new THREE.Mesh(beaconGeo, beaconMat.clone());
@@ -268,6 +276,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
 
       group.add(rig.root);
       actors.push({
+        shadowEnabled: false,
         uid: '',
         badge: 'BOT',
         rig,
@@ -304,7 +313,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         const prev = entries.get(b.uid);
         const posChanged = !prev || Math.abs(b.d - prev.distanceM) > 0.005 || b.v < 0.5;
         entries.set(b.uid, {
-          uid: b.uid,
+          uid: b.uid, app:b.app,
           name: b.name,
           badge: b.role === 'pacer' ? 'PACER' : 'BOT',
           wkg: b.wkg,
@@ -329,7 +338,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
         // preserve lastPosChangeMs when distance hasn't changed yet so dead-reckoning stays continuous!
         const posChanged = !prev || Math.abs(h.d - prev.distanceM) > 0.005 || h.v < 0.5;
         entries.set(h.uid, {
-          uid: h.uid,
+          uid: h.uid, app:h.app,
           name: h.name,
           badge: h.src === 'virtual_simulator' ? 'SIM' : 'LIVE',
           wkg: h.wkg,
@@ -378,6 +387,11 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
 
       const shownLabels: Array<{ dist: number; lane: number }> = [];
       let shownBotLabels = 0;
+      frameTick++;
+
+      // 100% Blender Modular GLB for every online peloton rider (shared GPU geometry!)
+      // Shadow casting is limited to nearby high-quality riders to keep 60 FPS locked even at 44 riders.
+      const allowRemoteShadow = currentQuality === 'high';
 
       for (const e of sorted) {
         let idx = actors.findIndex((a) => a.uid === e.uid);
@@ -389,10 +403,39 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           actors[idx].visualSpeedMs = Math.max(0, e.speedKmh / 3.6);
           actors[idx].laneM = e.laneOffsetM;
           actors[idx].quatReady = false;
-          actors[idx].rig.setColors(e.jerseyColor, e.bikeColor);
+          actors[idx].shadowEnabled = false;
         }
         usedActors.add(idx);
         const actor = actors[idx];
+        const rawDistToPlayer = Math.abs(
+          signedLoopDeltaM(e.distanceM, playerDistanceM, road.totalDistanceM, road.loopable),
+        );
+        const wantShadow = allowRemoteShadow && rawDistToPlayer <= 26;
+        const key = [e.jerseyColor, e.bikeColor, e.app].join('|');
+        if (actor.appearanceKey !== key) {
+          actor.rig.root.removeFromParent();
+          actor.rig.dispose();
+          actor.rig = createCyclistRig3D(
+            e.jerseyColor,
+            e.bikeColor,
+            unpackAppearance(e.app, e.bikeColor),
+            false,
+            true,
+            wantShadow,
+          );
+          actor.rig.root.add(actor.label, actor.beacon);
+          group.add(actor.rig.root);
+          actor.quatReady = false;
+          actor.shadowEnabled = wantShadow;
+          actor.appearanceKey = key;
+        } else if (actor.shadowEnabled !== wantShadow) {
+          actor.shadowEnabled = wantShadow;
+          actor.rig.root.traverse((obj) => {
+            if ((obj as THREE.Mesh).isMesh && obj !== actor.beacon) {
+              obj.castShadow = wantShadow;
+            }
+          });
+        }
         actor.active = true;
         actor.badge = e.badge;
 
@@ -494,16 +537,25 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
           bm.opacity = 0.24 * fadeAlpha;
         }
 
-        actor.rig.update({
-          dtSec,
-          cadenceRpm: e.cadenceRpm,
-          speedKmh: actor.visualSpeedMs * 3.6,
-          powerW: e.powerW,
-          ftp: 220,
-          gradePct: e.gradePct,
-          zoneColorHex: parseInt(e.jerseyColor.replace('#', '') || '06b6d4', 16),
-          isNight,
-        });
+        // Update skeletal animation at 60Hz when close (<=48m) and 30Hz when far (>48m) for steady FPS
+        if (distToPlayer <= 48 || ((frameTick + idx) & 1) === 0) {
+          const animDt = distToPlayer <= 48 ? dtSec : dtSec * 2;
+          actor.rig.update({
+            bank: bankAngle(
+              road.sampleFrame(actor.visualDistM - 5).tangent,
+              road.sampleFrame(actor.visualDistM + 5).tangent,
+              e.speedKmh,
+            ),
+            dtSec: animDt,
+            cadenceRpm: e.cadenceRpm,
+            speedKmh: actor.visualSpeedMs * 3.6,
+            powerW: e.powerW,
+            ftp: 220,
+            gradePct: e.gradePct,
+            zoneColorHex: parseInt(e.jerseyColor.replace('#', '') || '06b6d4', 16),
+            isNight,
+          });
+        }
       }
 
       for (const a of actors) {
@@ -548,6 +600,7 @@ export function createRemoteRiders3D(quality: GraphicsQuality): RemoteRiders3D {
     },
 
     setQuality(q) {
+      currentQuality = q;
       maxPool = POOL_SIZE_MAP[q] ?? 30;
       ensureActorPool();
     },

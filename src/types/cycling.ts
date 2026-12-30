@@ -44,7 +44,12 @@ export interface StravaConnectionConfig {
   connectedAt?: number;
 }
 
+import type { BikeSetupConfig, RiderAvatarConfig } from '../core/garage/catalog';
+export type { BikeSetupConfig, RiderAvatarConfig, BikeTypeId } from '../core/garage/catalog';
 export interface RiderProfile {
+  garageUpdatedAt?: number;
+  avatar?: RiderAvatarConfig;
+  bikeSetup?: BikeSetupConfig;
   id: string;
   name: string;
   ftp: number; // Watts

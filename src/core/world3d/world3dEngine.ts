@@ -8,7 +8,10 @@ import type {
   WorldTimeOfDay,
 } from '../../types/cycling';
 import { buildRoad3DVisual, type Road3DVisual } from './routeTo3dSpline';
+import { bankAngle } from './kinematics';
+import { packAppearance, type RiderProfileAppearance } from '../garage/catalog';
 import { createCyclistRig3D, type CyclistRig3D } from './cyclistRig3d';
+import { preloadCoreGlbAssets } from './glbAssetLoader';
 import { buildEnvironment3D, type Environment3D } from './environment3d';
 import {
   createBotPeloton3D,
@@ -35,6 +38,7 @@ export interface World3DConfig {
   timeOfDay: WorldTimeOfDay;
   cameraMode: CameraAngleMode;
   botDensity: BotPelotonDensity;
+  appearance?:RiderProfileAppearance;
   jerseyColor: string;
   bikeColor: string;
   riderName?: string;
@@ -82,6 +86,7 @@ export class World3DEngine {
   private lastNearbyEmitSec = -10;
   private activeRouteId = '';
   private lastSyncedBatchSeq = -1;
+  private lastAppearanceSig = '';
   private lastRiderWorldPos = new THREE.Vector3();
   private hasLastRiderWorldPos = false;
 
@@ -134,6 +139,7 @@ export class World3DEngine {
     this.config = { ...config };
     this.onNearbyRiders = onNearbyRiders;
     this.lastTelemetryRecvMs = performance.now();
+    preloadCoreGlbAssets();
 
     this.renderer = new THREE.WebGLRenderer({
       canvas,
@@ -166,7 +172,8 @@ export class World3DEngine {
       // Fallback safely if PMREM is unavailable in a restricted context
     }
 
-    this.cyclist = createCyclistRig3D(config.jerseyColor, config.bikeColor);
+    this.cyclist = createCyclistRig3D(config.jerseyColor, config.bikeColor, config.appearance, false, true, true);
+    this.lastAppearanceSig = this.computeAppearanceSig(config);
     this.scene.add(this.cyclist.root);
 
     this.onContextLostBound = (e: Event) => {
@@ -277,14 +284,35 @@ export class World3DEngine {
     this.telemetry = { ...next };
   }
 
+  private computeAppearanceSig(cfg: World3DConfig): string {
+    const packed = cfg.appearance ? packAppearance(cfg.appearance).join(',') : '';
+    return `${cfg.jerseyColor}|${cfg.bikeColor}|${packed}`;
+  }
+
   updateConfig(patch: Partial<World3DConfig>): void {
     const prevQuality = this.config.quality;
     const prevTime = this.config.timeOfDay;
     const prevBots = this.config.botDensity;
     this.config = { ...this.config, ...patch };
 
-    if (patch.jerseyColor || patch.bikeColor) {
-      this.cyclist.setColors(this.config.jerseyColor, this.config.bikeColor);
+    const nextSig = this.computeAppearanceSig(this.config);
+    if (nextSig !== this.lastAppearanceSig) {
+      this.lastAppearanceSig = nextSig;
+      const prevPos = this.cyclist.root.position.clone();
+      const prevQuat = this.cyclist.root.quaternion.clone();
+      this.scene.remove(this.cyclist.root);
+      this.cyclist.dispose();
+      this.cyclist = createCyclistRig3D(
+        this.config.jerseyColor,
+        this.config.bikeColor,
+        this.config.appearance,
+        false,
+        true,
+        true,
+      );
+      this.cyclist.root.position.copy(prevPos);
+      this.cyclist.root.quaternion.copy(prevQuat);
+      this.scene.add(this.cyclist.root);
     }
     if (patch.quality && patch.quality !== prevQuality) {
       this.applyQuality(this.config.quality);
@@ -461,6 +489,7 @@ export class World3DEngine {
     const zoneHex = parseInt(zone.color.replace('#', ''), 16);
 
     this.cyclist.update({
+      bank:bankAngle(this.road.sampleFrame(this.visualDistanceM-5).tangent,this.road.sampleFrame(this.visualDistanceM+5).tangent,this.smoothSpeedKmh),
       dtSec,
       cadenceRpm: this.smoothCadenceRpm,
       speedKmh: this.smoothSpeedKmh,
@@ -474,10 +503,15 @@ export class World3DEngine {
     this.road.updateChevrons(this.visualDistanceM, this.elapsedSec);
     this.env.updateCenter(riderX, riderY, riderZ);
 
-    // In Online Mode inside an active room: keep remote riders renderer active even while reconnecting
-    // so stale remote riders smoothly fade out (4s-8s) instead of jolting to offline AI bots!
+    // In Online Mode:
+    // - Peloton rooms (`peloton:*`) & Group Rides (`group:*`) are managed by server pack (`hasServerManagedPack`)
+    // - Free Ride / solo world rooms (`world:*`) & Offline sessions keep local AI bots active so the road
+    //   is ALWAYS lively with fellow riders, pacers & oncoming cyclists alongside any live online humans!
     const onlineState = useOnlineStore.getState();
     const inOnlineRoom = onlineState.sessionMode === 'online' && Boolean(onlineState.activeRoomId);
+    const hasServerManagedPack =
+      inOnlineRoom &&
+      (onlineState.activeRoomId!.startsWith('peloton:') || onlineState.activeRoomId!.startsWith('group:'));
     const hasLiveFeed =
       inOnlineRoom &&
       onlineState.wsState === 'connected' &&
@@ -514,8 +548,9 @@ export class World3DEngine {
     }
 
     if (this.bots) {
-      this.bots.group.visible = !inOnlineRoom;
-      if (!inOnlineRoom) {
+      const showLocalBots = !hasServerManagedPack;
+      this.bots.group.visible = showLocalBots;
+      if (showLocalBots) {
         this.bots.update({
           dtSec,
           elapsedSec: this.elapsedSec,
@@ -540,6 +575,18 @@ export class World3DEngine {
             }
             return d;
           };
+          const localBotEntries = showLocalBots
+            ? this.bots
+                .getNearbyRiders({
+                  name: this.config.riderName || 'You',
+                  distanceM: this.visualDistanceM,
+                  speedKmh: this.smoothSpeedKmh,
+                  powerW: this.smoothPowerW,
+                  weightKg: this.config.weightKg ?? 70,
+                  jerseyColor: this.config.jerseyColor,
+                })
+                .filter((entry) => !entry.isPlayer)
+            : [];
           const merged: NearbyRiderEntry[] = [
             {
               id: 'player',
@@ -551,6 +598,7 @@ export class World3DEngine {
               wPerKg: this.smoothPowerW / Math.max(35, this.config.weightKg ?? 70),
               jerseyColor: this.config.jerseyColor,
             },
+            ...localBotEntries,
             ...(hasLiveFeed
               ? [
                   ...onlineState.onlineBots.map((b) => {

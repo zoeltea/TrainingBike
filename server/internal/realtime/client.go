@@ -86,6 +86,9 @@ func (c *Client) ApplyJoin(m ClientMsg) {
 	if m.Name != "" {
 		c.snap.Name = truncStr(m.Name, 32)
 	}
+	if m.App != nil && m.App[0] == 1 {
+		c.snap.App = m.App
+	}
 	if m.Jersey != "" {
 		c.snap.Jersey = truncStr(m.Jersey, 16)
 	}

@@ -1,9 +1,11 @@
+import {useAppStore} from '../store/useAppStore';
 import { ThumbsUp, Trophy, Wind } from 'lucide-react';
 import { useOnlineStore } from '../store/useOnlineStore';
 import { getWindRelationLabel, projectWindComponents } from '../core/aerodynamics';
 import { formatDuration } from '../core/analytics';
 
 export function LiveAeroHud({ headingDeg = 0 }: { headingDeg?: number }) {
+  const tt = useAppStore(s=>s.profile.bikeSetup?.bikeType === 'tt_triathlon');
   const sessionMode = useOnlineStore((s) => s.sessionMode);
   const wsState = useOnlineStore((s) => s.wsState);
   const reconnectedNoticeAtMs = useOnlineStore((s) => s.reconnectedNoticeAtMs);
@@ -64,7 +66,7 @@ export function LiveAeroHud({ headingDeg = 0 }: { headingDeg?: number }) {
             : 'bg-[#1a1310]/85 border-[#f05423]/40 text-orange-200'
         }`}
       >
-        {draftPct >= 12 ? (
+        {tt ? 'TT AERO · NO DRAFT' : draftPct >= 12 ? (
           <span>
             DRAFT -{draftPct}%{liveAero.wattsSaved > 0 ? ` · Hemat ${liveAero.wattsSaved}W` : ''}
           </span>

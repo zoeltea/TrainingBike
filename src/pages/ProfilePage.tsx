@@ -107,12 +107,23 @@ export function ProfilePage() {
         <div className="text-[11px] font-mono uppercase tracking-[0.16em] text-[#f05423]">
           Biometrics &amp; Studio Calibration
         </div>
-        <h1 className="font-display text-3xl font-bold uppercase tracking-tight text-[#f4f4f2] mt-0.5">
-          Profil &amp; Zona Latihan
-        </h1>
-        <p className="text-xs text-[#8c919a] mt-1">
-          Parameter FTP, berat badan, dan fisika sepeda digunakan untuk target ERG Mode, simulasi SIM Mode, serta kalkulasi TSS/IF.
-        </p>
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div>
+            <h1 className="font-display text-3xl font-bold uppercase tracking-tight text-[#f4f4f2] mt-0.5">
+              Profil &amp; Zona Latihan
+            </h1>
+            <p className="text-xs text-[#8c919a] mt-1">
+              Parameter FTP, berat badan, dan fisika sepeda digunakan untuk target ERG Mode, simulasi SIM Mode, serta kalkulasi TSS/IF.
+            </p>
+          </div>
+          <button
+            type="button"
+            className="inline-flex items-center gap-2 rounded-lg bg-[#f05423]/15 border border-[#f05423]/40 hover:bg-[#f05423]/25 px-3.5 py-2 text-xs font-semibold text-[#ff794c] cursor-pointer transition-colors"
+            onClick={() => useAppStore.getState().setActiveTab('garage')}
+          >
+            Buka 3D Garage (Karakter &amp; Sepeda) →
+          </button>
+        </div>
       </div>
 
       <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">

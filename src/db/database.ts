@@ -13,6 +13,7 @@ import type {
 import { PRESET_WORKOUTS } from '../core/workout/presets';
 import { PRESET_ROUTES } from '../core/routes/presets';
 
+import {withGarage} from '../core/garage/catalog';
 export const DEFAULT_RIDER_PROFILE: RiderProfile = {
   id: 'default-rider',
   name: 'Rider',
@@ -111,7 +112,7 @@ export async function initializeOfflineDatabase(): Promise<{
 }> {
   let profile = await db.profiles.get(DEFAULT_RIDER_PROFILE.id);
   if (!profile) {
-    profile = { ...DEFAULT_RIDER_PROFILE, updatedAt: Date.now() };
+    profile = withGarage({ ...DEFAULT_RIDER_PROFILE, updatedAt: Date.now() });
     await db.profiles.put(profile);
   }
 
@@ -135,5 +136,5 @@ export async function initializeOfflineDatabase(): Promise<{
     db.savedLocations.orderBy('createdAt').reverse().toArray(),
   ]);
 
-  return { profile, workouts, routes, activities, trainingPlans, savedLocations };
+  return { profile: withGarage(profile), workouts, routes, activities, trainingPlans, savedLocations };
 }

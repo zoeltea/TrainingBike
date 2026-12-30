@@ -22,6 +22,7 @@ interface CyclistScene3DProps {
   timeOfDay: WorldTimeOfDay;
   cameraMode: CameraAngleMode;
   botDensity: BotPelotonDensity;
+  appearance?:import('../core/garage/catalog').RiderProfileAppearance;
   jerseyColor: string;
   bikeColor: string;
   riderName?: string;
@@ -42,6 +43,7 @@ export function CyclistScene3D({
   timeOfDay,
   cameraMode,
   botDensity,
+  appearance,
   jerseyColor,
   bikeColor,
   riderName,
@@ -68,6 +70,7 @@ export function CyclistScene3D({
         timeOfDay,
         cameraMode,
         botDensity,
+        appearance,
         jerseyColor,
         bikeColor,
         riderName,
@@ -100,7 +103,7 @@ export function CyclistScene3D({
       engine.dispose();
       engineRef.current = null;
     };
-    // Re-initialize only when World3DEngine class updates (Vite HMR); runtime props sync via effects below
+    // Re-initialize only when World3DEngine class updates (Vite HMR); runtime props & appearance sync via updateConfig below!
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [World3DEngine]);
 
@@ -109,19 +112,20 @@ export function CyclistScene3D({
     engineRef.current?.loadRoute(route);
   }, [route]);
 
-  // Sync graphics quality, lighting time-of-day, camera angle, bot density, and colors
+  // Sync graphics quality, lighting time-of-day, camera angle, bot density, appearance, and colors
   useEffect(() => {
     engineRef.current?.updateConfig({
       quality,
       timeOfDay,
       cameraMode,
       botDensity,
+      appearance,
       jerseyColor,
       bikeColor,
       riderName,
       weightKg,
     });
-  }, [quality, timeOfDay, cameraMode, botDensity, jerseyColor, bikeColor, riderName, weightKg]);
+  }, [quality, timeOfDay, cameraMode, botDensity, appearance, jerseyColor, bikeColor, riderName, weightKg]);
 
   // Feed live telemetry smoothly into 60 FPS loop
   useEffect(() => {

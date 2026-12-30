@@ -174,6 +174,7 @@ export function evaluateAeroState(params: {
   playerLaneM: number;
   candidates: NearbyDraftCandidate[];
   route?: Route | null;
+  draftMultiplier?: number;
   prevDraftFactor?: number;
   dtSec?: number;
 }): AeroDraftResult {
@@ -188,6 +189,7 @@ export function evaluateAeroState(params: {
     playerLaneM,
     candidates,
     route,
+    draftMultiplier = 1,
     prevDraftFactor = 0,
     dtSec = 1,
   } = params;
@@ -203,7 +205,7 @@ export function evaluateAeroState(params: {
 
   // Smooth draft transitions so stepping into/out of the peloton feels natural (tau ~0.8s)
   const alpha = Math.min(1, Math.max(0.08, dtSec / 0.8));
-  const draftFactor = Number((prevDraftFactor + (rawDraft.draftFactor - prevDraftFactor) * alpha).toFixed(3));
+  const draftFactor = draftMultiplier === 0 ? 0 : Number((prevDraftFactor + (rawDraft.draftFactor * draftMultiplier - prevDraftFactor) * alpha).toFixed(3));
 
   const speedMs = Math.max(0, speedKmh / 3.6);
   const vRel = speedMs + headwindMs;
@@ -225,7 +227,7 @@ export function evaluateAeroState(params: {
   return {
     draftFactor,
     ridersAheadInCone: rawDraft.ridersAheadInCone,
-    status: rawDraft.status,
+    status: draftMultiplier === 0 ? 'front' : rawDraft.status,
     wattsSaved,
     aeroDragW,
     windDeltaW,

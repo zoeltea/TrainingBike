@@ -101,7 +101,8 @@ import {
 } from '../core/routes/locationClassifier';
 import type { BandungRegion } from '../core/routes/bandungNetworkData';
 
-export type AppTab = 'ride' | 'online' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
+import {draftMultiplier, withGarage} from '../core/garage/catalog';
+export type AppTab = 'garage' | 'ride' | 'online' | 'plans' | 'workouts' | 'routes' | 'sensors' | 'history' | 'profile';
 
 const EMPTY_TELEMETRY: LiveTelemetry = {
   powerInstantW: 0,
@@ -350,6 +351,10 @@ export const useAppStore = create<AppState>((set, get) => ({
     // Keep Dexie lists strictly isolated whenever user switches Offline <-> Account A <-> Account B or sync pulls!
     useOnlineStore.getState().registerDataChangedHandler(async () => {
       await get().reloadForActiveOwner();
+      const saved = await db.profiles.get(get().profile.id);
+      if (saved && get().rideStatus === 'idle' && (saved.garageUpdatedAt ?? 0) > (get().profile.garageUpdatedAt ?? 0)) {
+        set({profile: withGarage(saved)});
+      }
     });
     // Auto-start all Group Ride members cleanly on server countdown completion
     useOnlineStore.getState().registerGroupAutoStartHandler((group) => {
@@ -534,11 +539,17 @@ export const useAppStore = create<AppState>((set, get) => ({
   clearToast: () => set({ toast: null }),
 
   updateProfile: async (patch) => {
-    const updated: RiderProfile = {
-      ...get().profile,
-      ...patch,
+    if (get().rideStatus !== 'idle' && (patch.bikeSetup || patch.avatar)) return;
+    const current = get().profile;
+    const bikeSetup = patch.bikeSetup ?? current.bikeSetup;
+    const paintChanged = !patch.bikeSetup && patch.bikeColor && patch.bikeColor !== current.bikeColor;
+    const garageChanged = patch.bikeSetup || patch.avatar || paintChanged || (patch.jerseyColor && patch.jerseyColor !== current.jerseyColor);
+    const updated = withGarage({
+      ...current, ...patch,
+      bikeSetup: paintChanged && bikeSetup ? {...bikeSetup,useFactoryPaint:false,frameColor:patch.bikeColor!} : bikeSetup,
+      garageUpdatedAt: garageChanged ? Date.now() : current.garageUpdatedAt,
       updatedAt: Date.now(),
-    };
+    });
     await db.profiles.put(updated);
     set({
       profile: updated,
@@ -1168,9 +1179,15 @@ export const useAppStore = create<AppState>((set, get) => ({
   setRideMode: (mode) => {
     set({ rideMode: mode });
     const state = get();
-    if (mode === 'freeride' && !state.freeRideRoute) {
-      const fr = createOfflineFreeRideRoute('rshs', 'lembang');
-      set({ freeRideRoute: fr.route, freeRideMeta: fr.meta });
+    if (mode === 'freeride') {
+      const online = useOnlineStore.getState();
+      if (online.activeRoomId?.startsWith('peloton:')) {
+        online.leaveRealtimeRoom();
+      }
+      if (!state.freeRideRoute) {
+        const fr = createOfflineFreeRideRoute('rshs', 'lembang');
+        set({ freeRideRoute: fr.route, freeRideMeta: fr.meta });
+      }
     }
     if (state.rideStatus === 'running') {
       if (mode === 'resistance') {
@@ -1195,6 +1212,10 @@ export const useAppStore = create<AppState>((set, get) => ({
   setCameraMode: (cam) => set({ cameraMode: cam }),
 
   startFreeRideFromNode: (startNodeId, destNodeId) => {
+    const online = useOnlineStore.getState();
+    if (online.activeRoomId?.startsWith('peloton:')) {
+      online.leaveRealtimeRoom();
+    }
     const fr = createOfflineFreeRideRoute(startNodeId, destNodeId);
     const startElev = fr.route.points[0]?.elevationM ?? 0;
     set({
@@ -1340,9 +1361,11 @@ export const useAppStore = create<AppState>((set, get) => ({
 
     // Automatically join public world room when starting a normal SIM/FreeRide ride while online
     const onlineStart = useOnlineStore.getState();
-    if (onlineStart.sessionMode === 'online' && !onlineStart.activeRoomId && selectedRoute) {
+    const targetRoomRouteId =
+      state.rideMode === 'freeride' ? 'freeride-bandung' : selectedRoute?.id;
+    if (onlineStart.sessionMode === 'online' && !onlineStart.activeRoomId && targetRoomRouteId) {
       void onlineStart.joinWorldRoom(
-        selectedRoute.id,
+        targetRoomRouteId,
         state.profile,
         resolvePowerSensorSource(state.devices, state.assignments),
       );
@@ -1441,6 +1464,7 @@ export const useAppStore = create<AppState>((set, get) => ({
         playerLaneM: 1.12,
         candidates: draftCandidates,
         route: activeVisualRoute,
+        draftMultiplier: draftMultiplier(s.profile.bikeSetup?.bikeType),
         prevDraftFactor: onlineSt.liveAero.draftFactor,
         dtSec: 1,
       });

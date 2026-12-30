@@ -12,6 +12,7 @@ import { WorkoutsPage } from './pages/WorkoutsPage';
 import { RoutesPage } from './pages/RoutesPage';
 import { SensorsPage } from './pages/SensorsPage';
 import { HistoryPage } from './pages/HistoryPage';
+import { GaragePage } from './pages/GaragePage';
 import { ProfilePage } from './pages/ProfilePage';
 
 export function App() {
@@ -62,6 +63,7 @@ export function App() {
       {activeTab === 'routes' && <RoutesPage />}
       {activeTab === 'sensors' && <SensorsPage />}
       {activeTab === 'history' && <HistoryPage />}
+      {activeTab === 'garage' && <GaragePage />}
       {activeTab === 'profile' && <ProfilePage />}
       <LocalMigrationModal />
     </Layout>

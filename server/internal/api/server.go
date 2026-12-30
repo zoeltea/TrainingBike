@@ -422,25 +422,25 @@ func (s *Server) handleSyncPull(w http.ResponseWriter, r *http.Request) {
 	plans, _ := s.db.ListPlansSince(ctx, claims.Subject, sinceMs)
 
 	writeJSON(w, http.StatusOK, map[string]any{
-		"serverTimeMs": time.Now().UnixMilli(),
-		"profile":      prof,
-		"activities":   activities,
-		"customRoutes": routes,
+		"serverTimeMs":   time.Now().UnixMilli(),
+		"profile":        prof,
+		"activities":     activities,
+		"customRoutes":   routes,
 		"savedLocations": locations,
-		"workouts":     workouts,
-		"trainingPlans": plans,
+		"workouts":       workouts,
+		"trainingPlans":  plans,
 	})
 }
 
 func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	claims := auth.ClaimsFromContext(r.Context())
 	var req struct {
-		Profile        *store.RiderProfile   `json:"profile,omitempty"`
+		Profile        *store.RiderProfile    `json:"profile,omitempty"`
 		Activities     []store.ActivityRecord `json:"activities,omitempty"`
-		CustomRoutes   []store.CustomRoute   `json:"customRoutes,omitempty"`
-		SavedLocations []store.SavedLocation `json:"savedLocations,omitempty"`
-		Workouts       []store.SyncBlobItem  `json:"workouts,omitempty"`
-		TrainingPlans  []store.SyncBlobItem  `json:"trainingPlans,omitempty"`
+		CustomRoutes   []store.CustomRoute    `json:"customRoutes,omitempty"`
+		SavedLocations []store.SavedLocation  `json:"savedLocations,omitempty"`
+		Workouts       []store.SyncBlobItem   `json:"workouts,omitempty"`
+		TrainingPlans  []store.SyncBlobItem   `json:"trainingPlans,omitempty"`
 	}
 	if err := json.NewDecoder(io.LimitReader(r.Body, 12*1024*1024)).Decode(&req); err != nil {
 		writeErr(w, http.StatusBadRequest, "payload sync tidak valid")
@@ -462,6 +462,33 @@ func (s *Server) handleSyncPush(w http.ResponseWriter, r *http.Request) {
 	failed := make([]syncFail, 0)
 
 	if req.Profile != nil {
+		type garagePrefs struct {
+			Updated int64 `json:"garageUpdatedAt"`
+		}
+		var incoming garagePrefs
+		if len(req.Profile.PrefsJSON) >= 4096 || (len(req.Profile.PrefsJSON) > 0 && json.Unmarshal(req.Profile.PrefsJSON, &incoming) != nil) {
+			writeErr(w, http.StatusBadRequest, "prefsJson harus kurang dari 4 KB")
+			return
+		}
+		// Preserve the newest Garage even when a fresh device pushes its default profile first.
+		previous, readErr := s.db.GetProfile(ctx, claims.Subject)
+		if readErr != nil && !errors.Is(readErr, store.ErrNotFound) {
+			writeErr(w, http.StatusInternalServerError, "Gagal membaca profil")
+			return
+		}
+		if previous != nil {
+			var stored garagePrefs
+			if json.Unmarshal(previous.PrefsJSON, &stored) == nil && stored.Updated > incoming.Updated {
+				req.Profile.PrefsJSON = previous.PrefsJSON
+				req.Profile.JerseyColor = previous.JerseyColor
+				req.Profile.BikeColor = previous.BikeColor
+			} else if incoming.Updated > stored.Updated && req.Profile.UpdatedAtMs < previous.UpdatedAtMs {
+				previous.PrefsJSON = req.Profile.PrefsJSON
+				previous.JerseyColor = req.Profile.JerseyColor
+				previous.BikeColor = req.Profile.BikeColor
+				req.Profile = previous
+			}
+		}
 		req.Profile.UserID = claims.Subject
 		if req.Profile.UpdatedAtMs == 0 {
 			req.Profile.UpdatedAtMs = time.Now().UnixMilli()

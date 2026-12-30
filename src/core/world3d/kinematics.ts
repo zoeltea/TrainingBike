@@ -300,3 +300,8 @@ export function computeRightHandedForwardBasis(frame: RoadFrame3D): RightHandedB
 
   return { xAxis, yAxis, zAxis, determinant };
 }
+export function bankAngle(before:{x:number;z:number},after:{x:number;z:number},speedKmh:number){
+ const curvature=Math.atan2(before.z*after.x-before.x*after.z,before.x*after.x+before.z*after.z)/10
+ const limit=16*Math.PI/180
+ return Math.max(-limit,Math.min(limit,-Math.atan((speedKmh/3.6)**2*curvature/9.80665)))
+}

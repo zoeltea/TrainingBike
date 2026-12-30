@@ -4,13 +4,14 @@ import "trainingbike-server/internal/peloton"
 
 // ClientMsg represents incoming WebSocket messages from cyclists.
 type ClientMsg struct {
-	Type     string  `json:"t"`
-	Room     string  `json:"room,omitempty"`
-	Name     string  `json:"name,omitempty"`
-	Jersey   string  `json:"jersey,omitempty"`
-	Bike     string  `json:"bike,omitempty"`
-	WeightKg float64 `json:"weightKg,omitempty"`
-	Src      string  `json:"src,omitempty"` // "ble_hardware" | "virtual_simulator"
+	App      *peloton.AppearanceCompact `json:"app,omitempty"`
+	Type     string                     `json:"t"`
+	Room     string                     `json:"room,omitempty"`
+	Name     string                     `json:"name,omitempty"`
+	Jersey   string                     `json:"jersey,omitempty"`
+	Bike     string                     `json:"bike,omitempty"`
+	WeightKg float64                    `json:"weightKg,omitempty"`
+	Src      string                     `json:"src,omitempty"` // "ble_hardware" | "virtual_simulator"
 	// Telemetry fields ("tel")
 	DistM    float64 `json:"d,omitempty"`
 	SpeedKmh float64 `json:"v,omitempty"`
@@ -32,24 +33,25 @@ type ClientMsg struct {
 
 // RiderSnapshot is the compact state broadcasted to nearby riders every 350ms.
 type RiderSnapshot struct {
-	UID      string  `json:"uid"`
-	Name     string  `json:"name"`
-	Role     string  `json:"role"` // "live"
-	Src      string  `json:"src"`  // "ble_hardware" | "virtual_simulator"
-	Wkg      float64 `json:"wkg"`
-	PowerW   int     `json:"w"`
-	DistM    float64 `json:"d"`
-	SpeedKmh float64 `json:"v"`
-	Cadence  int     `json:"rpm"`
-	GradePct float64 `json:"g"`
-	LaneM    float64 `json:"lane"`
-	Draft    float64 `json:"draft"`
-	Jersey   string  `json:"jersey"`
-	Bike     string  `json:"bike"`
-	Lat      float64 `json:"lat,omitempty"`
-	Lon      float64 `json:"lon,omitempty"`
-	Heading  float64 `json:"hdg,omitempty"`
-	Emote    string  `json:"emote,omitempty"`
+	App      *peloton.AppearanceCompact `json:"app,omitempty"`
+	UID      string                     `json:"uid"`
+	Name     string                     `json:"name"`
+	Role     string                     `json:"role"` // "live"
+	Src      string                     `json:"src"`  // "ble_hardware" | "virtual_simulator"
+	Wkg      float64                    `json:"wkg"`
+	PowerW   int                        `json:"w"`
+	DistM    float64                    `json:"d"`
+	SpeedKmh float64                    `json:"v"`
+	Cadence  int                        `json:"rpm"`
+	GradePct float64                    `json:"g"`
+	LaneM    float64                    `json:"lane"`
+	Draft    float64                    `json:"draft"`
+	Jersey   string                     `json:"jersey"`
+	Bike     string                     `json:"bike"`
+	Lat      float64                    `json:"lat,omitempty"`
+	Lon      float64                    `json:"lon,omitempty"`
+	Heading  float64                    `json:"hdg,omitempty"`
+	Emote    string                     `json:"emote,omitempty"`
 }
 
 type WelcomeMsg struct {
